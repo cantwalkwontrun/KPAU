@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" aria-hidden="true">
+<defs>
+ <linearGradient id="rim" x2=".45" y2="1"><stop stop-color="#344eab"/><stop offset="1" stop-color="#0b2460"/></linearGradient>
+ <linearGradient id="sky" x1=".25" x2=".8" y2="1"><stop stop-color="#fafcff"/><stop offset=".4" stop-color="#c6e2ff"/><stop offset=".72" stop-color="#91b4ff"/><stop offset="1" stop-color="#456bfa"/></linearGradient>
+ <linearGradient id="glaze" x2=".2" y2="1"><stop stop-color="#fff" stop-opacity=".82"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+ <linearGradient id="metal" x2=".2" y2="1"><stop stop-color="#283d70"/><stop offset="1" stop-color="#06122f"/></linearGradient>
+ <linearGradient id="top" x1="0" y1=".65" x2=".98" y2="0"><stop stop-color="#1474fa"/><stop offset=".58" stop-color="#11d6fb"/><stop offset="1" stop-color="#9bffff"/></linearGradient>
+ <linearGradient id="bottom" x1="0" y1=".65" x2=".98" y2="0"><stop stop-color="#7c9dff"/><stop offset=".56" stop-color="#badaff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+ <path id="sweep" d="M4 68C-1 19 52-14 96 12L105 3Q110-1 111 6L115 36Q115 40 110 40L79 39Q73 38 77 33L84 25C49 9 15 34 10 68Q7 74 4 68Z"/>
+</defs>
+<circle cx="64" cy="64" r="50" fill="url(#rim)"/>
+<circle cx="64" cy="63" r="47" fill="url(#sky)"/>
+<path d="M19 62a45 45 0 0 1 88-13Q60 40 21 76Z" fill="url(#glaze)"/>
+<g fill="none" stroke="url(#metal)" stroke-width="10"><path d="M46 64V52a18 18 0 0 1 36 0V64"/></g>
+<g fill="#061433">
+ <rect x="36" y="60" width="56" height="8" rx="3"/>
+ <rect x="36" y="72" width="24" height="8" rx="2.5"/><rect x="68" y="72" width="24" height="8" rx="2.5"/>
+ <rect x="36" y="84" width="24" height="8" rx="2.5"/><rect x="68" y="84" width="24" height="8" rx="2.5"/>
+ <rect x="36" y="96" width="56" height="7" rx="3"/>
+</g>
+<g stroke="url(#rim)" stroke-width="3.5" stroke-linejoin="round">
+<use href="#sweep" transform="translate(0 2)" fill="#164dbc"/><use href="#sweep" fill="url(#top)"/>
+<g transform="rotate(180 64 64)"><use href="#sweep" transform="translate(0 2)" fill="#496de4"/><use href="#sweep" fill="url(#bottom)"/></g>
+</g>
+<path d="M14 37Q42-7 96 16L107 6M114 91Q86 135 32 112L21 122" fill="none" stroke="#fff" opacity=".6" stroke-width="2" stroke-linecap="round"/>
+</svg>
