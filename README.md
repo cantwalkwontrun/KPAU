@@ -120,7 +120,9 @@ Unsigned updates, including the Fluent Theme builds tested here, still require y
 
 ## Update KPAU itself
 
-App updates are optional and independent of plugin updates. To check this repository on launch, enable **Settings → Update KPAU automatically**, choose **HTTPS folder**, paste the following address and select **Save changes**.
+App updates are optional and independent of plugin updates. From 0.7.5, new installations default to **GitHub Releases**. Enable **Settings → Update KPAU automatically** and select **Save changes** to check on launch. Existing local and custom sources are preserved. To switch, select **GitHub Releases** under **Update source**.
+
+Choose **Custom HTTPS** if you host your own folder of signed releases. In 0.7.4, choose **HTTPS folder** and enter the following URL to use the official GitHub feed.
 
 ```text
 https://github.com/cantwalkwontrun/KPAU/releases/latest/download/

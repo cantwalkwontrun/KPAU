@@ -2,7 +2,7 @@
 
 [Download KPAU](https://github.com/cantwalkwontrun/KPAU/releases/latest) · [Quick start](../README.md#quick-start)
 
-Version 0.7.4 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
+Version 0.7.5 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
 
 ## Moving from KAU
 
@@ -97,9 +97,13 @@ When GitHub reports a rate limit, KPAU shows a retry time in UTC and pauses furt
 
 ## Update KPAU itself
 
-**Settings → Update KPAU automatically** is independent of plugin checks. It defaults to off. Save changes to apply it. Older settings without the new switches are treated as off. Choose Local folder or HTTPS folder under Update source.
+**Settings → Update KPAU automatically** is independent of plugin checks. It starts turned off. Turn it on, select the source and choose **Save changes**. KPAU checks on the next full launch. Opening the window from the tray resumes the current process.
 
-When enabled, KPAU looks for `Updates\KPAU.json` beside `KPAU.exe` on interactive launch. Alternatively enter a public HTTPS folder URL ending in a slash. No hosted feed is configured by default. For public builds, set the HTTPS folder to `https://github.com/cantwalkwontrun/KPAU/releases/latest/download/`. A future release must supply a signed `KPAU.json` and its matching `KPAU.exe` together. Never put credentials in a feed URL.
+- **GitHub Releases** is the default for new installations and settings files with no previous source. KPAU checks the latest public release at [cantwalkwontrun/KPAU](https://github.com/cantwalkwontrun/KPAU/releases/latest). No URL entry is needed.
+- **Local folder** uses the Updates folder beside KPAU.exe. Put the matching KPAU.json and KPAU.exe there for an offline update.
+- **Custom HTTPS** uses a public folder URL ending in a slash. Never include credentials. The folder must provide the same signed manifest and matching executable.
+
+Upgrading keeps a previously saved local or custom source. To switch an existing installation to GitHub, select **GitHub Releases** and save. Version 0.7.4 calls this option **HTTPS folder** and requires the address `https://github.com/cantwalkwontrun/KPAU/releases/latest/download/`.
 
 KPAU checks the Ed25519 signature against its embedded public key, requires a strictly newer version, verifies the SHA-256 and Windows file version, then replaces its executable in a writable folder. The running process stays on the current version until you use **Quit KPAU** and relaunch the desktop app. Failures appear in Activity. The previous copy is kept as `KPAU.previous.exe`. To recover after a failed launch, quit KPAU from the tray, preserve both files and rename the previous copy back to `KPAU.exe`. Leave application updates off while investigating.
 
@@ -114,7 +118,7 @@ KPAU checks the Ed25519 signature against its embedded public key, requires a st
 
 ## Approval windows and notifications
 
-KPAU follows the saved **Settings → Colour mode** for approval windows, errors and in-app notices. System mode follows Windows. If settings cannot be read, the startup error uses the system theme. Windows controls the UAC prompt, file and folder pickers, and desktop notification banners.
+KPAU follows the saved **Settings → Colour mode** for approval windows, errors and in-app notices. Choose **System default** to follow the Windows light or dark theme. If settings cannot be read, the startup error uses the system theme. Windows controls the UAC prompt, file and folder pickers, and desktop notification banners.
 
 After Windows requests elevation, check the details in **Administrator approval**. You can select and copy the paths, source and SHA-256 checksum. Choose the named action only if you requested the change. **Cancel** has initial focus. Escape or the close button cancels without making the requested change.
 
@@ -163,7 +167,7 @@ cargo clippy --release --locked --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The standard suite runs 44 offline tests across both targets. Seven opt-in tests cover the live KeePass directory and real GitHub releases. The live_checked_release_without_api test requires a recent successful KPAUCheck report, older.dll and native/KeePass.exe in a disposable fixture directory. It downloads the reported release, updates a temporary copy and verifies the rollback. The live_discover_and_check test installs GlobalSearch into a temporary directory and checks the newly created rule. The live_recovery_download test uses the same DLL fixtures as live_roundtrip. The live_metadata test checks the service feed without installing a service. Run `cargo test --release live_packages -- --ignored` to check official ZIP and PLGX packaging. The `live_roundtrip` test expects an independent copy of the current release and a disposable KAU_FIXTURES directory containing the original 1.52 DLL as older.dll, the current release DLL as FluentTheme.dll, EarlyUpdateCheck 4.4.2 as EUC.plgx and a dummy executable with file version 2.62 under native\KeePass.exe. The test works in a temporary child directory and simulates KeePass being closed. It checks that scheduling leaves an unsigned DLL untouched before exercising the explicit installation and restore paths. Fixture binaries are excluded.
+The standard suite runs 46 offline tests across both targets. Seven opt-in tests cover the live KeePass directory and real GitHub releases. The live_checked_release_without_api test requires a recent successful KPAUCheck report, older.dll and native/KeePass.exe in a disposable fixture directory. It downloads the reported release, updates a temporary copy and verifies the rollback. The live_discover_and_check test installs GlobalSearch into a temporary directory and checks the newly created rule. The live_recovery_download test uses the same DLL fixtures as live_roundtrip. The live_metadata test checks the service feed without installing a service. Run `cargo test --release live_packages -- --ignored` to check official ZIP and PLGX packaging. The `live_roundtrip` test expects an independent copy of the current release and a disposable KAU_FIXTURES directory containing the original 1.52 DLL as older.dll, the current release DLL as FluentTheme.dll, EarlyUpdateCheck 4.4.2 as EUC.plgx and a dummy executable with file version 2.62 under native\KeePass.exe. The test works in a temporary child directory and simulates KeePass being closed. It checks that scheduling leaves an unsigned DLL untouched before exercising the explicit installation and restore paths. Fixture binaries are excluded.
 
 With Playwright Core available to Node and Edge installed, run `node tools/ui.test.cjs` from this directory for the offline interface tests. Optionally pass a directory for screenshots as the last argument. The harness uses sample data and mocks native commands.
 

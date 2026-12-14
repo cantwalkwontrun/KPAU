@@ -232,6 +232,11 @@ pub(crate) fn now() -> String {
         st.wDay, month, st.wYear, st.wHour, st.wMinute
     )
 }
+const GITHUB_FEED: &str = "https://github.com/cantwalkwontrun/KPAU/releases/latest/download/";
+fn default_app_feed() -> String {
+    GITHUB_FEED.to_owned()
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -248,6 +253,8 @@ pub struct State {
     pub notify: bool,
     pub auto_plugins: bool,
     pub auto_app: bool,
+    // An explicitly saved empty string selects the offline Updates folder.
+    #[serde(default = "default_app_feed")]
     pub app_feed: String,
 }
 pub fn data_dir() -> Result<PathBuf> {
@@ -323,6 +330,7 @@ impl State {
         Ok(Self {
             root: discover().unwrap_or_default(),
             theme: "system".into(),
+            app_feed: default_app_feed(),
             notify: true,
             ..Default::default()
         })
@@ -491,7 +499,7 @@ impl State {
         } else {
             "running"
         };
-        json!({"background":background,"service":service,"last_report":self.last_report,"task":crate::scheduler::status(self.hours),"due_in":self.time_to_check(),"theme":self.theme,"hours":self.hours,"notify":self.notify,"auto_plugins":self.auto_plugins,"auto_app":self.auto_app,"app_feed":self.app_feed})
+        json!({"background":background,"service":service,"last_report":self.last_report,"task":crate::scheduler::status(self.hours),"due_in":self.time_to_check(),"theme":self.theme,"hours":self.hours,"notify":self.notify,"auto_plugins":self.auto_plugins,"auto_app":self.auto_app,"app_feed":self.app_feed,"github_feed":GITHUB_FEED})
     }
     fn view(&self) -> Value {
         let mut nested = vec![];
@@ -840,7 +848,7 @@ impl State {
                 if previous != (self.hours, self.auto_plugins, self.auto_app) {
                     self.save(dir)?;
                 }
-                let feed = q["app_feed"].as_str().unwrap_or_default().trim();
+                let feed = q["app_feed"].as_str().unwrap_or(&self.app_feed).trim();
                 if q["auto_app"] == true {
                     crate::self_update::validate(feed)?;
                 }

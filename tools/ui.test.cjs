@@ -76,17 +76,20 @@ const data = (f) =>
               },
       };
     });
+    const githubFeed =
+      "https://github.com/cantwalkwontrun/KPAU/releases/latest/download/";
     let state = {
       items,
       theme: "light",
       kp: "2.62",
-      build: "0.7.4",
+      build: "0.7.5",
       task: "ready",
       writable: true,
       due_in: 3600,
       auto_plugins: true,
       auto_app: false,
-      app_feed: "",
+      app_feed: githubFeed,
+      github_feed: githubFeed,
       rule_count: 3,
       root: "C:\\KeePass",
       notify: true,
@@ -672,6 +675,7 @@ const data = (f) =>
     await push();
     assert(await p.isChecked("#auto_app"));
     assert(!(await p.isChecked("#auto_plugins")));
+    assert.equal(await p.inputValue("#sourceKind"), "https");
     assert.equal(await p.inputValue("#app_feed"), "https://example.net/kpau/");
     await click("saveSettings");
     let saved = await p.evaluate(() => sent);
@@ -948,6 +952,26 @@ const data = (f) =>
     await click("settings");
     await p.locator("#auto_app").check();
     assert(await p.isVisible("#sourceLine"));
+    assert.equal(await p.inputValue("#sourceKind"), "github");
+    assert((await p.innerText("#sourceHint")).includes("cantwalkwontrun/KPAU"));
+    assert(!(await p.isVisible("#feedLine")));
+    await click("saveSettings");
+    saved = await p.evaluate(() => sent);
+    assert.equal(saved.app_feed, githubFeed);
+    await p.evaluate((preferences) => receive({ preferences }), saved);
+    await p.selectOption("#sourceKind", "local");
+    await click("saveSettings");
+    saved = await p.evaluate(() => sent);
+    assert.strictEqual(saved.app_feed, "");
+    await p.evaluate((preferences) => receive({ preferences }), saved);
+    assert.equal(await p.inputValue("#sourceKind"), "local");
+    await p.selectOption("#sourceKind", "github");
+    await click("saveSettings");
+    saved = await p.evaluate(() => sent);
+    assert.equal(saved.app_feed, githubFeed);
+    await p.evaluate((preferences) => receive({ preferences }), saved);
+    await p.evaluate(() => receive({ preferences: { auto_app: false } }));
+    await p.locator("#auto_app").check();
     assert(!(await p.isVisible("#feedLine")));
     await p.selectOption("#sourceKind", "https");
     assert(await p.isVisible("#feedLine"));
@@ -995,6 +1019,24 @@ const data = (f) =>
       ),
     );
     await snap("long");
+    await p.selectOption("#theme", "system");
+    assert.equal(
+      await p.locator("#theme option:checked").innerText(),
+      "System default",
+    );
+    await click("saveSettings");
+    saved = await p.evaluate(() => sent);
+    assert.equal(saved.theme, "system");
+    await p.evaluate((preferences) => receive({ preferences }), saved);
+    for (const colorScheme of ["dark", "light"]) {
+      await p.emulateMedia({ colorScheme });
+      await p.waitForFunction(
+        (dark) => document.documentElement.classList.contains("dark") === dark,
+        colorScheme === "dark",
+        { timeout: 3000 },
+      );
+      assert.equal(await p.inputValue("#theme"), "system");
+    }
     if (issues.length) throw Error(issues.join(", "));
     console.log("PASS");
   } finally {

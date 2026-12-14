@@ -786,6 +786,47 @@ fn opt_out_and_case_rename_offline() -> Result<()> {
     Ok(())
 }
 #[test]
+fn github_is_the_default_but_update_checks_are_opt_in() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let p = d.path();
+    let expected = "https://github.com/cantwalkwontrun/KPAU/releases/latest/download/";
+    let first = State::load(p)?;
+    assert_eq!(first.app_feed, expected);
+    assert!(!first.auto_app);
+    crate::self_update::validate(&first.app_feed)?;
+    save(&p.join("state.json"), br#"{"hours":0}"#)?;
+    let view = dispatch(p, &json!({"op":"init"}))?;
+    assert_eq!(view["state"]["app_feed"], expected);
+    assert_eq!(view["state"]["github_feed"], expected);
+    assert_eq!(view["state"]["auto_app"], false);
+    assert_eq!(dispatch(p, &json!({"op":"appCheck"}))?, json!({}));
+    dispatch(p, &json!({"op":"settings","hours":0,"auto_app":true}))?;
+    let saved = State::load(p)?;
+    assert!(saved.auto_app);
+    assert_eq!(saved.app_feed, expected);
+    Ok(())
+}
+#[test]
+fn explicit_local_and_custom_feeds_survive_restart_and_settings_changes() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let p = d.path();
+    for source in ["", "https://example.org/releases/"] {
+        let pref = json!({"app_feed":source,"auto_app":true});
+        save(&p.join("state.json"), &serde_json::to_vec(&pref)?)?;
+        assert_eq!(State::load(p)?.app_feed, source);
+        for enabled in [false, true] {
+            dispatch(
+                p,
+                &json!({"op":"settings","theme":"dark","hours":0,"auto_app":enabled}),
+            )?;
+            let loaded = State::load(p)?;
+            assert_eq!(loaded.app_feed, source);
+            assert_eq!(loaded.auto_app, enabled);
+        }
+    }
+    Ok(())
+}
+#[test]
 fn conflicting_rules_are_disabled() -> Result<()> {
     let d = tempfile::tempdir()?;
     let p = d.path();

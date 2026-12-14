@@ -580,10 +580,13 @@ function syncDraft(value) {
     );
   }
 }
-let useRemote = false;
+let appSource;
 function settings() {
   const v = draft || S;
-  if (!draft) useRemote = !!S.app_feed;
+  if (!draft) {
+    appSource =
+      S.app_feed === S.github_feed ? "github" : S.app_feed ? "https" : "local";
+  }
   const glyph = (k) => `<span class="settingIcon ${k}">${ico(k, 18)}</span>`;
   const toggle = (id, name, description, icon) =>
     `<label class="line toggle" for="${id}">${glyph(icon)}<span><span id="${id}Name">${name}</span><small id="${id}Hint">${description}</small></span><input type="checkbox" role="switch" id="${id}" aria-labelledby="${id}Name" aria-describedby="${id}Hint" ${v[id] ? "checked" : ""}></label>`;
@@ -610,19 +613,20 @@ function settings() {
  ${toggle("auto_app", "Update KPAU automatically", "Check for signed releases on launch. Updates take effect when you reopen KPAU.", "updates")}
  <div id="sourceLine" class="line">${glyph("branch")}<div><label for="sourceKind">Update source</label><small id="sourceHint"></small></div><select id="sourceKind" aria-describedby="sourceHint">${opts(
    [
+     ["github", "GitHub Releases"],
      ["local", "Local folder"],
-     ["https", "HTTPS folder"],
+     ["https", "Custom HTTPS"],
    ],
-   useRemote ? "https" : "local",
+   appSource,
  )}</select></div>
- <div class="line feed" id="feedLine"><div class="stack"><label for="app_feed">Release folder URL</label><input type="url" id="app_feed" spellcheck="false" autocomplete="off" aria-describedby="sourceHint feedError" maxlength="512" value="${esc(v.app_feed)}"><small id="feedError" role="alert"></small></div></div>
+ <div class="line feed" id="feedLine"><div class="stack"><label for="app_feed">Release folder URL</label><input type="url" id="app_feed" spellcheck="false" autocomplete="off" aria-describedby="sourceHint feedError" maxlength="512" value="${esc(v.app_feed === S.github_feed ? "" : v.app_feed)}"><small id="feedError" role="alert"></small></div></div>
  </div></section>
  <section class="section"><h2>General</h2><div class="box">
  <div class="line">${glyph("folder")}<p>KeePass folder<small class="data">${esc(S.root || "None selected")}</small></p><div class="tools">${btn("choose", "Browse")}</div></div>
  <div class="line">${glyph("branch")}<p>Plugin sources<small>Imported sources stay off until you approve them.</small></p><div class="tools">${btn("import", "Import")}${btn("export", "Export")}</div></div>
  <div class="line">${glyph("sun")}<label for="theme">Colour mode</label><select id="theme">${opts(
    [
-     ["system", "Use Windows"],
+     ["system", "System default"],
      ["light", "Light"],
      ["dark", "Dark"],
    ],
@@ -681,12 +685,16 @@ function settings() {
                 ? "KeePass is open. Automatic plugins can update at a later check after you exit."
                 : "Only plugins set to Automatic can update, and only when KeePass is closed.";
     const enabled = $("auto_app").checked;
-    useRemote = $("sourceKind").value === "https";
+    appSource = $("sourceKind").value;
     $("sourceLine").hidden = !enabled;
-    $("feedLine").hidden = !enabled || !useRemote;
-    $("sourceHint").textContent = useRemote
-      ? "Use a public HTTPS address ending in / with no credentials or query."
-      : "Only checks the Updates folder beside KPAU.exe. No internet check.";
+    $("feedLine").hidden = !enabled || appSource !== "https";
+    $("sourceHint").textContent = {
+      github:
+        "Checks the latest signed release from cantwalkwontrun/KPAU on GitHub.",
+      local: "Checks the Updates folder beside KPAU.exe. No internet check.",
+      https:
+        "Use a public HTTPS address ending in / with no credentials or query.",
+    }[appSource];
     if (event) {
       $("feedError").textContent = "";
       $("app_feed").removeAttribute("aria-invalid");
@@ -701,13 +709,15 @@ function settings() {
       auto_app: enabled,
       app_feed: !enabled
         ? S.app_feed
-        : useRemote
-          ? $("app_feed").value.trim()
-          : "",
+        : appSource === "github"
+          ? S.github_feed
+          : appSource === "https"
+            ? $("app_feed").value.trim()
+            : "",
     };
     const changed =
       Object.entries(next).some(([k, val]) => S[k] !== val) ||
-      (enabled && useRemote && !next.app_feed);
+      (enabled && appSource === "https" && !next.app_feed);
     syncDraft(changed ? next : null);
     $("dirty").textContent = draft ? "Unsaved changes" : "";
     const command = (name) =>
@@ -721,7 +731,7 @@ function settings() {
   update();
 }
 function feedValid() {
-  if (!draft?.auto_app || !useRemote) return true;
+  if (!draft?.auto_app || appSource !== "https") return true;
   const value = draft.app_feed;
   try {
     const u = new URL(value);
