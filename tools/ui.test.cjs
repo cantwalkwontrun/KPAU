@@ -82,7 +82,7 @@ const data = (f) =>
       items,
       theme: "light",
       kp: "2.62",
-      build: "0.7.6",
+      build: "0.7.7",
       task: "ready",
       writable: true,
       due_in: 3600,
@@ -182,7 +182,97 @@ const data = (f) =>
       folder: bundle.folder,
       website: bundle.website,
     });
-    await setItems([items[0], bundle]);
+    const supported = { ...bundle, bundle: true };
+    await setItems([supported]);
+    const zipPill = p.getByRole("button", {
+      name: "Review ZIP update for Favicon Extractor",
+    });
+    assert.equal(await zipPill.count(), 1);
+    await zipPill.click();
+    assert.deepStrictEqual(await p.evaluate(() => sent), {
+      op: "prepareBundle",
+      root: state.root,
+      folder: bundle.folder,
+      file: bundle.file,
+      tag: bundle.manual.latest,
+    });
+    await p.evaluate(() => receive({ error: "Unexpected ZIP layout" }));
+    assert.equal(
+      await p.locator("#error").innerText(),
+      "Unexpected ZIP layout",
+    );
+    assert.equal(await p.locator("#modal [data-do=installNew]").count(), 0);
+    assert(await p.isVisible("#modal [data-do=openWebsite]"));
+    await click("cancel");
+    const updateReview = {
+      bundle: true,
+      name: "Favicon Extractor",
+      file: bundle.file,
+      folder: bundle.folder,
+      current: bundle.current,
+      tag: "v1.2.0",
+      asset: "Example-1.2.0.zip",
+      signature: "Unsigned",
+      project: "example/project",
+      count: 17,
+      changed: [bundle.file, "INSTALL.html"],
+      protected: true,
+      digest: "a".repeat(64),
+      root: state.root,
+    };
+    const showReview = async (open) => {
+      await zipPill.click();
+      await p.evaluate(
+        ({ review, running }) => receive({ review, running, canAsk: running }),
+        { review: updateReview, running: open },
+      );
+    };
+    await showReview(true);
+    assert.match(await p.innerText("#modal"), /17 files/);
+    assert.match(await p.innerText("#modal"), /INSTALL.html/);
+    assert.match(await p.innerText("#modal"), /KPAU Backups/);
+    assert.match(await p.innerText("#modal"), /Unsigned/);
+    assert.match(await p.innerText("#modal"), /Windows approval is required/);
+    assert(!(await p.innerText("#modal")).includes("Install and track"));
+    await snap("zip-review");
+    await p.setViewportSize({ width: 810, height: 560 });
+    const approveBundle = p.locator("[data-do=installNew]");
+    const boundsBundle = await approveBundle.boundingBox();
+    assert(boundsBundle && boundsBundle.y + boundsBundle.height <= 560);
+    await p.setViewportSize({ width: 1140, height: 960 });
+    await click("installNew");
+    assert.deepEqual(await p.evaluate(() => sent), {
+      op: "exitForBundle",
+      confirmed: true,
+      review: updateReview,
+    });
+    await p.evaluate(() => receive({ running: true, requested: true }));
+    await click("cancel");
+    await p.waitForFunction(() => window.native === "discard:install");
+    await showReview(false);
+    assert.equal(await p.innerText("[data-do=installNew]"), "Update folder");
+    await click("installNew");
+    assert.deepEqual(await p.evaluate(() => sent), {
+      op: "installBundle",
+      confirmed: true,
+      review: updateReview,
+    });
+    await p.evaluate(() => receive({ needsClose: true, canAsk: false }));
+    await click("installNew");
+    await p.waitForFunction(() => sent.op === "exitStatus");
+    await p.evaluate(() => receive({ running: false }));
+    assert.equal(await p.evaluate(() => sent.op), "installBundle");
+    await p.evaluate(() =>
+      receive({
+        state: {
+          ...S,
+          items: [{ ...S.items[0], current: "1.2.0", newer: false }],
+        },
+      }),
+    );
+    assert.equal(await p.isVisible("#modal"), false);
+    assert.equal(await p.locator("tr[data-i]").count(), 0);
+    await setItems([items[0], supported]);
     await click("all");
     assert.equal(await p.evaluate(() => sent.op), "prepareUpdate");
     await p.evaluate(() => receive({ running: false, canAsk: false }));

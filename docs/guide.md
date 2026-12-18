@@ -2,7 +2,7 @@
 
 [Download KPAU](https://github.com/cantwalkwontrun/KPAU/releases/latest) · [Quick start](../README.md#quick-start)
 
-Version 0.7.6 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
+Version 0.7.7 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
 
 ## Moving from KAU
 
@@ -14,9 +14,14 @@ Open KPAU.exe directly or create a shortcut to it. A saved interval can still ex
 
 The Plugins page lists recognised plugin DLLs and PLGX packages one folder below Plugins. KPAU looks for a KeePass plugin reference in managed DLLs to separate plugins from supporting libraries. This is a file inventory. KeePass can show a different list of loaded plugins until it restarts.
 
-Subfolder plugins are marked **Manual**. Keep their files together and follow the publisher’s instructions. KPAU excludes them from tracking, installation, removal and bulk updates.
+For an existing **Plugins\\FaviconExtractor** installation from the [supported project](https://github.com/cantwalkwontrun/KeepassFaviconExtractor/releases), choose **Check for updates**. If a newer version is available, select **Review ZIP** from Plugins or Updates. The check runs only on request. Other subfolder packages require manual installation.
 
-For Favicon Extractor builds that reference the [supported version feed](https://raw.githubusercontent.com/cantwalkwontrun/KeepassFaviconExtractor/master/update.txt), **Check for updates** reads that feed and shows newer versions under **Updates**. Choose **View update** to open the project’s GitHub releases. The check runs only when requested. The background service still checks Fluent Theme only.
+1. KPAU compares the version feed with the latest stable GitHub release, checks the ZIP against GitHub’s SHA-256 digest and verifies the package layout, DLL version and signature status. This supports the 17-file package including the x86 and x64 native libraries. An unknown, missing or extra file stops the update. Use **View releases** for the publisher’s instructions.
+2. Check the repository, versions, download checksum and changed files. Approval applies to that package for ten minutes. A matching checksum does not establish the publisher’s identity. Decline unsigned files unless you trust their source.
+3. Confirm the folder update and respond to any save prompts in KeePass. KPAU waits for KeePass to exit. Under Program Files, Windows will ask for administrator approval. The helper independently checks and downloads the same release. Keep the internet connection available.
+4. KPAU stages the complete folder outside Plugins, moves the original to **KPAU Backups\\FaviconExtractor** next to the Plugins folder and checks the replacement. It attempts to restore the original if activation fails. Reopen KeePass after installation.
+
+KPAU keeps one previous folder. For manual recovery, exit KeePass, preserve the current folder outside Plugins and move the complete backup into Plugins. Keep only one active copy. KPAU leaves a modified or unrecognised backup untouched. Folder updates are excluded from automatic installation, bulk updates and removal. Discover still installs single-plugin packages only.
 
 ## Plugin actions
 
@@ -60,7 +65,7 @@ The first load needs an internet connection. KPAU caches directory text in catal
 
 ## Update from a status pill
 
-Click **Update ready** in the Status column to review an update for that row. The pill also works in the single-plugin view. Keyboard users can tab to it and press Enter or Space. You can cancel the confirmation without installing. Other status labels are informational.
+Click **Update ready** in the Status column to review an update for that row. The pill also works in the single-plugin view. Keyboard users can tab to it and press Enter or Space. You can cancel the confirmation without installing. For a supported folder update, use **Review ZIP**. **View update** opens the release page for manual installation.
 
 ## Windows notification area
 
@@ -121,7 +126,7 @@ KPAU checks the Ed25519 signature against its embedded public key, requires a st
 - Paste the public GitHub repository URL. **Find files** lists supported assets with SHA-256 checksums. Select a matching DLL, PLGX or single-plugin ZIP. KPAU proposes a pattern for versioned filenames. For example, `Example-{version}.plgx` matches `Example-1.2.3.plgx` for tag `v1.2.3`.
 - KPAU reads a numeric assembly version from supported PLGX packages without running their code. If the installed version is blank, enter the installed version from KeePass **Tools → Plugins**. For non-numeric versions and preview releases use **Ask first** and check the version manually. A different non-numeric tag may be older.
 - For another host, choose **HTTPS download with a pinned checksum**. Supply a public direct link, release version and expected SHA-256 from a trusted source. This covers one release. Update the pin manually for the next one. Never put tokens or private links in a URL.
-- For file management, files must be in the top-level Plugins folder, with supported ASCII names. KPAU skips links, junctions, files over 32 MiB and installations more than one folder deep. For ZIP packages, the extracted plugin must have the installed filename. Use the author's instructions for multi-file plugins, installers and dependencies.
+- For single-file updates, files must be in the top-level Plugins folder, with supported ASCII names. KPAU skips links, junctions, files over 32 MiB and installations more than one folder deep. For ZIP packages, the extracted plugin must have the installed filename. Follow the publisher’s instructions for multi-file packages outside the supported folder layout.
 - Export and import sources through **Settings**. Imports only add matching files and start disabled. Changing the KeePass folder clears the tracking list. Export before switching.
 
 ## Approval windows and notifications
@@ -175,7 +180,7 @@ cargo clippy --release --locked --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The standard suite runs 49 offline tests across both targets. Eight opt-in tests cover the live KeePass directory and real GitHub releases. The live_inventory test reads a KeePass folder specified by KPAU_INVENTORY_ROOT containing a supported Favicon Extractor build, uses temporary settings and checks its version feed. The live_checked_release_without_api test requires a recent successful KPAUCheck report, older.dll and native/KeePass.exe in a disposable fixture directory. It downloads the reported release, updates a temporary copy and verifies the rollback. The live_discover_and_check test installs GlobalSearch into a temporary directory and checks the newly created rule. The live_recovery_download test uses the same DLL fixtures as live_roundtrip. The live_metadata test checks the service feed without installing a service. Run `cargo test --release live_packages -- --ignored` to check official ZIP and PLGX packaging. The `live_roundtrip` test expects an independent copy of the current release and a disposable KAU_FIXTURES directory containing the original 1.52 DLL as older.dll, the current release DLL as FluentTheme.dll, EarlyUpdateCheck 4.4.2 as EUC.plgx and a dummy executable with file version 2.62 under native\KeePass.exe. The test works in a temporary child directory and simulates KeePass being closed. It checks that scheduling leaves an unsigned DLL untouched before exercising the explicit installation and restore paths. Fixture binaries are excluded.
+The standard suite runs 53 offline tests across both targets. Nine opt-in tests cover the live KeePass directory and real GitHub releases. The live_bundle test requires KPAU_BUNDLE_FIXTURE to point to a complete older FaviconExtractor folder. It copies the files into a temporary installation, downloads the current stable release and tests approval, replacement and backup. The live_inventory test reads a KeePass folder specified by KPAU_INVENTORY_ROOT containing a supported Favicon Extractor build, uses temporary settings and checks its version feed. The live_checked_release_without_api test requires a recent successful KPAUCheck report, older.dll and native/KeePass.exe in a disposable fixture directory. It downloads the reported release, updates a temporary copy and verifies the rollback. The live_discover_and_check test installs GlobalSearch into a temporary directory and checks the newly created rule. The live_recovery_download test uses the same DLL fixtures as live_roundtrip. The live_metadata test checks the service feed without installing a service. Run `cargo test --release live_packages -- --ignored` to check official ZIP and PLGX packaging. The `live_roundtrip` test expects an independent copy of the current release and a disposable KAU_FIXTURES directory containing the original 1.52 DLL as older.dll, the current release DLL as FluentTheme.dll, EarlyUpdateCheck 4.4.2 as EUC.plgx and a dummy executable with file version 2.62 under native\KeePass.exe. The test works in a temporary child directory and simulates KeePass being closed. It checks that scheduling leaves an unsigned DLL untouched before exercising the explicit installation and restore paths. Fixture binaries are excluded.
 
 With Playwright Core available to Node and Edge installed, run `node tools/ui.test.cjs` from this directory for the offline interface tests. Optionally pass a directory for screenshots as the last argument. The harness uses sample data and mocks native commands.
 

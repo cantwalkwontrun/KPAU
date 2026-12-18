@@ -76,8 +76,8 @@ pub fn desktop(dir: &Path) -> Result<Option<(File, EventLoop<Event>)>> {
 
 fn tooltip(n: Option<usize>) -> String {
     match n {
-        Some(1) => "KPAU • 1 update ready".into(),
-        Some(n) if n > 1 => format!("KPAU • {n} updates ready"),
+        Some(1) => "KPAU • 1 update available".into(),
+        Some(n) if n > 1 => format!("KPAU • {n} updates available"),
         _ => "KPAU • KeePass Auto Update".into(),
     }
 }
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn count_is_cleared_after_updates() {
         assert!(tooltip(Some(2)).contains("2 updates"));
-        assert!(tooltip(Some(1)).contains("1 update ready"));
+        assert!(tooltip(Some(1)).contains("1 update available"));
         assert_eq!(tooltip(Some(0)), tooltip(None));
     }
 }

@@ -490,7 +490,7 @@ impl Swap {
         Ok(())
     }
 }
-fn elevate(option: &str, request: &impl Serialize, theme: &str) -> Result<()> {
+pub(crate) fn elevate(option: &str, request: &impl Serialize, theme: &str) -> Result<()> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let params = wide(format!(
         "{option} {} {}",
@@ -612,7 +612,7 @@ pub fn approve_removal(arg: &str, theme: &str) -> Result<()> {
     )?;
     removal.apply()
 }
-fn protected(root: &Path) -> bool {
+pub(crate) fn protected(root: &Path) -> bool {
     programs().any(|p| root.parent().is_some_and(|d| d == p))
         && root
             .file_name()

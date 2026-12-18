@@ -231,7 +231,7 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
     );
     read_limit(r, max)
 }
-fn read_limit(r: impl Read, max: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_limit(r: impl Read, max: usize) -> Result<Vec<u8>> {
     let mut b = vec![];
     r.take(max as u64 + 1).read_to_end(&mut b)?;
     ensure!(
@@ -445,6 +445,15 @@ pub(crate) fn download_resolved(f: &Feed, target: &str, r: &Release) -> Result<V
         Ok(raw)
     }
 }
+pub(crate) fn dll_header(data: &[u8]) -> Result<usize> {
+    ensure!(data.starts_with(b"MZ") && data.len() >= 256, "Invalid DLL");
+    let p = u32::from_le_bytes(data[60..64].try_into()?) as usize;
+    ensure!(
+        p + 256 <= data.len() && &data[p..p + 4] == b"PE\0\0" && data[p + 23] & 0x20 != 0,
+        "Expected a Windows DLL"
+    );
+    Ok(p)
+}
 pub fn payload(data: &[u8], target: &str) -> Result<()> {
     ensure!(filename(target) && data.len() <= MAX, "Unsupported plugin");
     if target.to_ascii_lowercase().ends_with(".plgx") {
@@ -453,12 +462,7 @@ pub fn payload(data: &[u8], target: &str) -> Result<()> {
             "Invalid PLGX header"
         );
     } else {
-        ensure!(data.starts_with(b"MZ") && data.len() >= 256, "Invalid DLL");
-        let p = u32::from_le_bytes(data[60..64].try_into()?) as usize;
-        ensure!(
-            p + 256 <= data.len() && &data[p..p + 4] == b"PE\0\0" && data[p + 23] & 0x20 != 0,
-            "Expected a Windows DLL"
-        );
+        let p = dll_header(data)?;
         let clr = p
             + 24
             + match u16::from_le_bytes(data[p + 24..p + 26].try_into()?) {

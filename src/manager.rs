@@ -242,6 +242,7 @@ fn default_app_feed() -> String {
 pub struct State {
     pub root: PathBuf,
     pub favicon: crate::inventory::FaviconCheck,
+    pub favicon_backup: String,
     pub rules: Vec<Rule>,
     pub history: Vec<Value>,
     pub removed: Vec<crate::recovery::Removed>,
@@ -528,7 +529,7 @@ impl State {
         let mut installed = 0;
         let mut available = 0;
         let mut changed = false;
-        // Bundles are never passed to the installer or scheduled checker.
+        // Folder updates require their own interactive review and never run on a schedule.
         if source == "check" {
             let bundles = self.bundles(&mut vec![])?;
             let detect = |x: &&Value| x["manual"].is_object();
@@ -672,6 +673,7 @@ impl State {
                     );
                     self.rules.clear();
                     self.favicon = Default::default();
+                    self.favicon_backup.clear();
                     self.checked.clear();
                     self.last_check_epoch = 0;
                     self.last_report = 0;
@@ -734,6 +736,9 @@ impl State {
                 }
                 msg = format!("Saved update preferences for {file}");
                 self.log(&msg, "success");
+            }
+            "prepareBundle" | "installBundle" | "exitForBundle" => {
+                return crate::bundle::command(self, dir, q);
             }
             "prepareInstall" | "installPlugin" | "exitForInstall" => {
                 return crate::install::command(self, dir, q);
@@ -1101,8 +1106,9 @@ pub(crate) fn dispatch_with_status(
     };
     match q["op"].as_str() {
         Some(
-            "prepareInstall" | "exitForInstall" | "prepareRecovery" | "probe" | "scheduled"
-            | "export" | "prepareUpdate" | "closeKeePass",
+            "prepareBundle" | "exitForBundle" | "prepareInstall" | "exitForInstall"
+            | "prepareRecovery" | "probe" | "scheduled" | "export" | "prepareUpdate"
+            | "closeKeePass",
         ) => {}
         Some("appCheck") => {
             if !ans["message"].is_null() {
@@ -1110,7 +1116,7 @@ pub(crate) fn dispatch_with_status(
             }
         }
         Some("settings") => ans["preferences"] = state.preferences(),
-        Some("installPlugin") if ans["needsClose"] == true => {}
+        Some("installPlugin" | "installBundle") if ans["needsClose"] == true => {}
         Some("update") if q["more"] == true || ans["needsClose"] == true => {}
         _ => ans["state"] = state.view(),
     }

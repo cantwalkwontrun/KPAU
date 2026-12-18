@@ -95,6 +95,7 @@ const rowKey = (x) => (x.folder ? x.folder + "\\" + x.file : x.file);
 function status(x) {
   if (x.folder) {
     if (x.manual?.error) return ["Check failed", "bad"];
+    if (x.bundle && x.newer) return ["Review ZIP", "info", "reviewBundle"];
     if (x.newer) return ["View update", "info", "openWebsite"];
     if (!x.manual) return ["In subfolder", ""];
     if (!x.manual.latest) return ["Not checked", ""];
@@ -167,6 +168,9 @@ function send(op, extra = {}, done) {
   $("toast").textContent = "";
   const tip =
     {
+      prepareBundle: "Verifying the ZIP and installed folder…",
+      exitForBundle: "Asking KeePass to close…",
+      installBundle: "Updating the plugin folder…",
       prepareInstall: "Downloading and checking the release…",
       installPlugin: "Installing and setting up updates…",
       exitForInstall: "Asking KeePass to close…",
@@ -380,7 +384,7 @@ function render() {
       ? count +
         (ready === count
           ? " ready to install"
-          : " available · " + (count - ready) + " manual")
+          : " available · " + (count - ready) + " for review")
       : "Check your tracked plugins"
     : S.items.length +
       (S.items.some((x) => x.missing) ? " listed" : " installed") +
@@ -428,7 +432,8 @@ function matching() {
     .filter(
       (x) =>
         (page === "plugins" || x.pending || x.newer) &&
-        (filter === "all" || (x.rule?.mode || "none") === filter) &&
+        (filter === "all" ||
+          (x.bundle ? "ask" : x.rule?.mode || "none") === filter) &&
         (rowKey(x) + " " + nameOf(x.file))
           .toLowerCase()
           .includes(query.toLowerCase()),
@@ -457,6 +462,7 @@ function current() {
   return S?.items.find((x) => rowKey(x) === selected);
 }
 function modeText(x) {
+  if (x.bundle) return "Ask first";
   if (x.folder) return "Manual";
   if (
     x.rule?.mode === "auto" &&
@@ -475,6 +481,15 @@ function modeText(x) {
 }
 function badge(x) {
   const [label, tone, command] = status(x);
+  if (command === "reviewBundle") {
+    return btn(
+      command,
+      label,
+      "go",
+      "badge " + tone,
+      "Review ZIP update for " + nameOf(x.file),
+    );
+  }
   if (command === "openWebsite") {
     return btn(
       command,
@@ -531,7 +546,7 @@ function detail() {
       ico("more") +
       "</button>";
     if (x.folder)
-      return `<div class="tools">${x.website ? btn("openWebsite", "View releases", "external", x.newer ? "primary" : "") : btn("openPlugins", "Open Plugins folder", "folder")}${more}</div>`;
+      return `<div class="tools">${x.bundle && x.newer ? btn("reviewBundle", "Review ZIP", "go", "primary") : x.website ? btn("openWebsite", "View releases", "external", x.newer ? "primary" : "") : btn("openPlugins", "Open Plugins folder", "folder")}${more}</div>`;
     if (x.missing)
       return `<div class="tools">${btn("remove", "Stop tracking", "x")}${more}</div>`;
     return `<div class="tools">${r?.latest ? btn("notes", "Release notes", "notes", "flat") : ""}${x.backup ? btn("restore", "", "history", "", "Restore previous version") : ""}${r ? btn("edit", "Manage", "settings") : btn("edit", "Set up updates", "plus", "primary")}${x.pending && !r?.error ? btn("update", "Update", "go", "primary") : ""}${more}</div>`;
@@ -541,8 +556,8 @@ function bundleDetails(x) {
   return `<div class="cards"><div class="card"><h3 class="row">${ico("folder")}Plugin folder</h3>
     ${field("Location", "Plugins\\" + x.folder)}
     ${field("Installed", x.current)}
-    </div><div class="card"><h3 class="row">${ico("updates")}Manual updates</h3>
-    <span>Keep the plugin and its supporting files together. Follow the publisher’s installation instructions.</span>
+    </div><div class="card"><h3 class="row">${ico("updates")}${x.bundle ? "ZIP updates" : "Manual updates"}</h3>
+    <span>${x.bundle ? "Review the full ZIP before updating. KPAU keeps the previous folder in KPAU Backups." : "Keep the plugin and its supporting files together. Follow the publisher’s installation instructions."}</span>
     ${x.manual ? field("Last checked", x.manual.checked || "Never") : ""}</div></div>`;
 }
 function folderButton() {
@@ -1074,15 +1089,17 @@ function showNewPlugin(open, canAsk) {
     ? canAsk
       ? "Close KeePass and install"
       : "Wait and install"
-    : "Install and track";
+    : p.bundle
+      ? "Update folder"
+      : "Install and track";
   show(
-    "Install " + p.name + "?",
+    (p.bundle ? "Update " : "Install ") + p.name + "?",
     '<div class="row">' +
       tile(p.file) +
       '<div class="data"><strong>' +
       esc(p.file) +
       "</strong><small>" +
-      esc(p.tag) +
+      (p.bundle ? ver(p.current) + " → " + ver(p.tag) : esc(p.tag)) +
       " · " +
       esc(p.signature) +
       "</small></div></div>" +
@@ -1098,39 +1115,61 @@ function showNewPlugin(open, canAsk) {
           ico("shield", 18) +
           "This plugin has no verified publisher signature. Install only if you trust the source.</div>"
         : "") +
-      "<div><strong>Update tracking · Ask first</strong><small>KPAU will check this source " +
-      (!S.hours
-        ? "when you check for updates"
-        : S.task === "ready" ||
-            (p.file === "FluentTheme.dll" &&
-              S.service === "running" &&
-              S.background)
-          ? "on your existing schedule"
-          : "while KPAU is running") +
-      " and ask before installing updates.</small></div>" +
+      (p.bundle
+        ? "<div><strong>Replace all " +
+          p.count +
+          " files in Plugins&#92;" +
+          esc(p.folder) +
+          "</strong><small>" +
+          p.changed.length +
+          " changed · " +
+          esc(p.changed.join(", ")) +
+          "</small><small>KPAU will save the previous folder in KPAU Backups&#92;" +
+          esc(p.folder) +
+          "</small></div>"
+        : "<div><strong>Update tracking · Ask first</strong><small>KPAU will check this source " +
+          (!S.hours
+            ? "when you check for updates"
+            : S.task === "ready" ||
+                (p.file === "FluentTheme.dll" &&
+                  S.service === "running" &&
+                  S.background)
+              ? "on your existing schedule"
+              : "while KPAU is running") +
+          " and ask before installing updates.</small></div>") +
       "<p>" +
       exit +
-      (S.writable === false ? " Windows approval is required." : "") +
+      (p.protected || S.writable === false
+        ? " Windows approval is required."
+        : "") +
       " Reopen KeePass after installation.</p>",
     cancel() + btn("installNew", button, "go", "primary"),
   );
   dialog.querySelector("[data-do=installNew]").onclick = () => {
     if (!open) return installReviewed();
     if (!canAsk) return waitForExit(false, true);
-    send("exitForInstall", { review: p, confirmed: true }, (r) => {
-      if (r.running === false) installReviewed();
-      else waitForExit(r.requested, true);
-    });
+    send(
+      p.bundle ? "exitForBundle" : "exitForInstall",
+      { review: p, confirmed: true },
+      (r) => {
+        if (r.running === false) installReviewed();
+        else waitForExit(r.requested, true);
+      },
+    );
   };
 }
 function installReviewed() {
   if (!newPlugin) return;
   showNewPlugin(false, false);
-  send("installPlugin", { review: newPlugin, confirmed: true }, (r) => {
-    if (r.needsClose) return showNewPlugin(true, r.canAsk);
-    newPlugin = null;
-    dialog.close();
-  });
+  send(
+    newPlugin.bundle ? "installBundle" : "installPlugin",
+    { review: newPlugin, confirmed: true },
+    (r) => {
+      if (r.needsClose) return showNewPlugin(true, r.canAsk);
+      newPlugin = null;
+      dialog.close();
+    },
+  );
 }
 function retryAfterWait() {
   const installing = waiting?.installing;
@@ -1597,6 +1636,22 @@ function action(id, lookupFile) {
         "Stop tracking",
       );
       break;
+    case "reviewBundle":
+      if (!x?.bundle || !x.newer) return;
+      show(
+        "Review ZIP update",
+        "<p>KPAU will compare the stable release with the installed folder. You can review the changes before installing.</p>",
+        cancel() + btn("openWebsite", "View releases", "external"),
+      );
+      send(
+        "prepareBundle",
+        { root: S.root, folder: x.folder, file: x.file, tag: x.manual.latest },
+        (r) => {
+          newPlugin = r.review;
+          showNewPlugin(r.running, r.canAsk);
+        },
+      );
+      break;
     case "openWebsite":
       if (!x.website) {
         action("discover", x.file);
@@ -1743,6 +1798,9 @@ function showMenu(anchor, point) {
     '<div class="menuName clip">' +
     esc(nameOf(x.file)) +
     "</div>" +
+    (x.bundle && x.newer
+      ? item("reviewBundle", "Review ZIP update…", "go")
+      : "") +
     (x.pending && !x.rule?.error
       ? item("update", "Review update…", "go")
       : "") +

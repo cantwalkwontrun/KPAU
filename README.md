@@ -71,7 +71,7 @@ This checks the file against the published checksum. A compromised release accou
 
 **Direct install only** identifies listings with an installation route. Some projects publish several ambiguous files or require an installer. If KPAU cannot identify a suitable package, use **Open on KeePass** and follow the author’s instructions.
 
-Search works locally after the first successful directory download. KPAU can display the cached directory if a refresh fails. Installed badges use filenames and tracked repositories, so renamed plugins may be missed. Plugins and Discover recognise plugins one subfolder deep. Subfolder plugins are marked **Manual** so their support files stay together. **Check for updates** also checks the supported Favicon Extractor feed. Choose **View update** to see the full release. KPAU can read installed versions from PLGX packages with a numeric assembly version in AssemblyInfo.cs.
+Search works locally after the first successful directory download. KPAU can display the cached directory if a refresh fails. Installed badges use filenames and tracked repositories, so renamed plugins may be missed. Plugins and Discover recognise plugins one subfolder deep. For a supported Favicon Extractor installation, choose **Check for updates → Review ZIP** to verify the stable GitHub release and review the files before replacing the entire folder. KPAU keeps the previous version in **KPAU Backups**. Other subfolder packages remain manual. KPAU can read installed versions from PLGX packages with a numeric assembly version in AssemblyInfo.cs.
 
 ## Track an existing plugin
 
@@ -83,7 +83,7 @@ Search works locally after the first successful directory download. KPAU can dis
 
 For a versioned filename, `Example-{version}.plgx` matches `Example-1.2.3.plgx` for tag `v1.2.3`. Use `{tag}` when the filename includes the leading `v`. If KPAU cannot read the installed version, check **Tools → Plugins** in KeePass.
 
-KPAU manages individual DLL and PLGX files directly under `Plugins`. Files must use supported names and fit the 32 MiB limit. An update ZIP must include the expected filename. Follow the publisher’s instructions for multi-file plugins, installers, support libraries or nested directories.
+KPAU manages individual DLL and PLGX files directly under `Plugins`. Files must use supported names and fit the 32 MiB limit. An update ZIP must include the expected filename. See [folder updates](docs/guide.md#plugins-in-subfolders) for the supported Favicon Extractor package. Follow the publisher’s instructions for other multi-file plugins and installers.
 
 ## Check for updates
 

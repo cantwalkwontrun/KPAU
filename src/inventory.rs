@@ -10,7 +10,7 @@ const FAVICON_PAGE: &str = "https://github.com/cantwalkwontrun/KeepassFaviconExt
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct FaviconCheck {
-    latest: String,
+    pub(crate) latest: String,
     error: String,
     checked: String,
 }
@@ -141,11 +141,8 @@ fn bundled(file: &str, folder: &str, path: &Path, check: &FaviconCheck) -> Optio
     let mut row = json!({"file":file,"folder":folder,"current":current,"pending":false});
     if file.eq_ignore_ascii_case("FaviconExtractor.dll") {
         // The same filename is used by other builds. Never follow a URL supplied by a DLL.
-        let marker: Vec<_> = FAVICON_FEED
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        if data.windows(marker.len()).any(|s| s == marker) {
+        if crate::bundle::supported(&data) {
+            row["bundle"] = json!(folder == crate::bundle::FOLDER && file == crate::bundle::MAIN);
             let newer = check.newer(&current);
             row["website"] = json!(FAVICON_PAGE);
             row["manual"] = json!(check);

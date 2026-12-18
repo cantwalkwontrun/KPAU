@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod background;
+mod bundle;
 mod catalogue;
 mod install;
 mod inventory;
@@ -31,6 +32,9 @@ fn html() -> String {
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().collect();
     let theme = args.get(3).map_or("system", String::as_str);
+    if args.get(1).map(String::as_str) == Some("--approve-bundle") {
+        return bundle::approve(args.get(2).context("Missing bundle data")?, theme);
+    }
     if args.get(1).map(String::as_str) == Some("--approve") {
         return windows::approve(args.get(2).context("Missing approval data")?, theme);
     }
@@ -69,6 +73,7 @@ fn run() -> Result<()> {
             for body in rx {
                 if body == "discard:install" {
                     install::discard();
+                    bundle::discard();
                     continue;
                 }
                 let result = (|| -> Result<Value> {
@@ -80,9 +85,12 @@ fn run() -> Result<()> {
                     manager::dispatch(&dir, &q)
                 })()
                 .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
-                let ready = result["state"]["items"]
-                    .as_array()
-                    .map(|items| items.iter().filter(|x| x["pending"] == true).count());
+                let ready = result["state"]["items"].as_array().map(|items| {
+                    items
+                        .iter()
+                        .filter(|x| x["pending"] == true || x["newer"] == true)
+                        .count()
+                });
                 if proxy
                     .send_event(DesktopEvent::Response(result.to_string(), ready))
                     .is_err()
@@ -203,7 +211,10 @@ fn main() {
         }
         let command = env::args().nth(1);
         if command.as_deref() != Some("--scheduled") {
-            let helper = matches!(command.as_deref(), Some("--approve" | "--remove-plugin"));
+            let helper = matches!(
+                command.as_deref(),
+                Some("--approve" | "--remove-plugin" | "--approve-bundle")
+            );
             // The elevated process never loads the desktop settings.
             let theme = if helper {
                 env::args().nth(3)
