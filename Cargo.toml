@@ -1,6 +1,6 @@
 [package]
 name = "kpau"
-version = "0.7.5"
+version = "0.7.6"
 edition = "2024"
 description = "KPAU • KeePass Auto Update"
 repository = "https://github.com/cantwalkwontrun/KPAU"
@@ -15,6 +15,7 @@ path = "src/checker.rs"
 
 [dependencies]
 anyhow = "1"
+flate2 = {version="1",default-features=false,features=["zlib-rs"]}
 ring = "0.17"
 
 serde = {version="1",features=["derive"]}

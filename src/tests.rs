@@ -279,6 +279,34 @@ fn live_recovery_download() -> Result<()> {
     Ok(())
 }
 #[test]
+#[ignore = "read-only scan of KPAU_INVENTORY_ROOT and live Favicon Extractor feed"]
+fn live_inventory() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = PathBuf::from(std::env::var_os("KPAU_INVENTORY_ROOT").expect("fixture root"));
+    fs::write(
+        dir.path().join("state.json"),
+        serde_json::to_vec(&json!({"root":root}))?,
+    )?;
+    let reply = dispatch(dir.path(), &json!({"op":"check"}))?;
+    println!("{}", reply["message"]);
+    assert_eq!(reply["state"]["issue"], serde_json::Value::Null);
+    let rows = reply["state"]["items"].as_array().unwrap();
+    for row in rows {
+        println!(
+            "{} {} {} {}",
+            row["file"], row["current"], row["manual"], row["newer"]
+        );
+    }
+    let favicon = rows
+        .iter()
+        .find(|row| row["file"] == "FaviconExtractor.dll")
+        .expect("fixture plugin");
+    assert!(favicon["manual"]["latest"].is_string() && favicon["manual"]["error"] == "");
+    assert_eq!(favicon["pending"], false);
+    assert_eq!(reply["state"]["rule_count"], 0);
+    Ok(())
+}
+#[test]
 fn discover_subfolder_names_do_not_enable_management() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -793,6 +821,14 @@ fn github_is_the_default_but_update_checks_are_opt_in() -> Result<()> {
     let first = State::load(p)?;
     assert_eq!(first.app_feed, expected);
     assert!(!first.auto_app);
+    assert!(first.rules.is_empty());
+    assert!(first.history.is_empty() && first.removed.is_empty());
+    assert!(!first.auto_plugins);
+    assert_eq!(first.hours, 0);
+    assert_eq!(first.last_report, 0);
+    assert_eq!(first.last_check_epoch, 0);
+    assert_eq!(first.last_fluent_check, 0);
+    assert_eq!(first.theme, "system");
     crate::self_update::validate(&first.app_feed)?;
     save(&p.join("state.json"), br#"{"hours":0}"#)?;
     let view = dispatch(p, &json!({"op":"init"}))?;

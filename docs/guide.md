@@ -2,13 +2,21 @@
 
 [Download KPAU](https://github.com/cantwalkwontrun/KPAU/releases/latest) · [Quick start](../README.md#quick-start)
 
-Version 0.7.5 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
+Version 0.7.6 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
 
 ## Moving from KAU
 
 KPAU stands for KeePass Auto Update. Your saved plugin rules, preferences and history remain in the existing data directory. The old notification ID, scheduler task name, lock file and backup suffix remain compatible. This version uses KPAU.exe and KPAU.json for future releases. A feed containing only the earlier KAU files cannot supply KPAU updates.
 
 Open KPAU.exe directly or create a shortcut to it. A saved interval can still exist after the original Windows task has gone. KPAU checks the actual task before reporting its status. It leaves missing, disabled or unrecognised tasks alone.
+
+## Plugins in subfolders
+
+The Plugins page lists recognised plugin DLLs and PLGX packages one folder below Plugins. KPAU looks for a KeePass plugin reference in managed DLLs to separate plugins from supporting libraries. This is a file inventory. KeePass can show a different list of loaded plugins until it restarts.
+
+Subfolder plugins are marked **Manual**. Keep their files together and follow the publisher’s instructions. KPAU excludes them from tracking, installation, removal and bulk updates.
+
+For Favicon Extractor builds that reference the [supported version feed](https://raw.githubusercontent.com/cantwalkwontrun/KeepassFaviconExtractor/master/update.txt), **Check for updates** reads that feed and shows newer versions under **Updates**. Choose **View update** to open the project’s GitHub releases. The check runs only when requested. The background service still checks Fluent Theme only.
 
 ## Plugin actions
 
@@ -111,9 +119,9 @@ KPAU checks the Ed25519 signature against its embedded public key, requires a st
 
 - Install the plugin in KeePass first, then use **Rescan folder** in KPAU or press F5. Select **Track plugin**, choose the installed file and select **Continue**. For a single plugin, select **Set up updates** directly. Suggestions are based on filenames. Confirm each publisher independently. DLLs in the list may include support libraries. Only select actual KeePass plugins.
 - Paste the public GitHub repository URL. **Find files** lists supported assets with SHA-256 checksums. Select a matching DLL, PLGX or single-plugin ZIP. KPAU proposes a pattern for versioned filenames. For example, `Example-{version}.plgx` matches `Example-1.2.3.plgx` for tag `v1.2.3`.
-- For PLGX or missing DLL versions, enter the installed version from KeePass **Tools → Plugins**. For non-numeric versions and preview releases use **Ask first** and check the version manually. A different non-numeric tag may be older.
+- KPAU reads a numeric assembly version from supported PLGX packages without running their code. If the installed version is blank, enter the installed version from KeePass **Tools → Plugins**. For non-numeric versions and preview releases use **Ask first** and check the version manually. A different non-numeric tag may be older.
 - For another host, choose **HTTPS download with a pinned checksum**. Supply a public direct link, release version and expected SHA-256 from a trusted source. This covers one release. Update the pin manually for the next one. Never put tokens or private links in a URL.
-- Files must be in the top-level Plugins folder, with supported ASCII names. KPAU skips links, junctions, files over 32 MiB and nested installations. For ZIP packages, the extracted plugin must have the installed filename. Use the author's instructions for multi-file plugins, installers and dependencies.
+- For file management, files must be in the top-level Plugins folder, with supported ASCII names. KPAU skips links, junctions, files over 32 MiB and installations more than one folder deep. For ZIP packages, the extracted plugin must have the installed filename. Use the author's instructions for multi-file plugins, installers and dependencies.
 - Export and import sources through **Settings**. Imports only add matching files and start disabled. Changing the KeePass folder clears the tracking list. Export before switching.
 
 ## Approval windows and notifications
@@ -167,7 +175,7 @@ cargo clippy --release --locked --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The standard suite runs 46 offline tests across both targets. Seven opt-in tests cover the live KeePass directory and real GitHub releases. The live_checked_release_without_api test requires a recent successful KPAUCheck report, older.dll and native/KeePass.exe in a disposable fixture directory. It downloads the reported release, updates a temporary copy and verifies the rollback. The live_discover_and_check test installs GlobalSearch into a temporary directory and checks the newly created rule. The live_recovery_download test uses the same DLL fixtures as live_roundtrip. The live_metadata test checks the service feed without installing a service. Run `cargo test --release live_packages -- --ignored` to check official ZIP and PLGX packaging. The `live_roundtrip` test expects an independent copy of the current release and a disposable KAU_FIXTURES directory containing the original 1.52 DLL as older.dll, the current release DLL as FluentTheme.dll, EarlyUpdateCheck 4.4.2 as EUC.plgx and a dummy executable with file version 2.62 under native\KeePass.exe. The test works in a temporary child directory and simulates KeePass being closed. It checks that scheduling leaves an unsigned DLL untouched before exercising the explicit installation and restore paths. Fixture binaries are excluded.
+The standard suite runs 49 offline tests across both targets. Eight opt-in tests cover the live KeePass directory and real GitHub releases. The live_inventory test reads a KeePass folder specified by KPAU_INVENTORY_ROOT containing a supported Favicon Extractor build, uses temporary settings and checks its version feed. The live_checked_release_without_api test requires a recent successful KPAUCheck report, older.dll and native/KeePass.exe in a disposable fixture directory. It downloads the reported release, updates a temporary copy and verifies the rollback. The live_discover_and_check test installs GlobalSearch into a temporary directory and checks the newly created rule. The live_recovery_download test uses the same DLL fixtures as live_roundtrip. The live_metadata test checks the service feed without installing a service. Run `cargo test --release live_packages -- --ignored` to check official ZIP and PLGX packaging. The `live_roundtrip` test expects an independent copy of the current release and a disposable KAU_FIXTURES directory containing the original 1.52 DLL as older.dll, the current release DLL as FluentTheme.dll, EarlyUpdateCheck 4.4.2 as EUC.plgx and a dummy executable with file version 2.62 under native\KeePass.exe. The test works in a temporary child directory and simulates KeePass being closed. It checks that scheduling leaves an unsigned DLL untouched before exercising the explicit installation and restore paths. Fixture binaries are excluded.
 
 With Playwright Core available to Node and Edge installed, run `node tools/ui.test.cjs` from this directory for the offline interface tests. Optionally pass a directory for screenshots as the last argument. The harness uses sample data and mocks native commands.
 

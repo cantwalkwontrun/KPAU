@@ -9,6 +9,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
+pub const FAVICON_FEED: &str =
+    "https://raw.githubusercontent.com/cantwalkwontrun/KeepassFaviconExtractor/master/update.txt";
 pub const MAX: usize = 32 * 1024 * 1024;
 pub const FLUENT: &str = "WestMc002/KeePass-Fluent-Theme";
 pub const DLL: &str = "FluentTheme.dll";
@@ -184,6 +186,12 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
                 .connect_timeout(Duration::from_secs(8))
                 .timeout(Duration::from_secs(45))
                 .redirect(redirect::Policy::custom(move |a| {
+                    if a.previous()
+                        .first()
+                        .is_some_and(|u| u.as_str() == FAVICON_FEED)
+                    {
+                        return a.stop();
+                    }
                     if a.previous().len() < 6
                         && allowed(a.url())
                         && (!github || github_host(a.url()))
@@ -197,7 +205,7 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
         })
         .as_ref()
         .map_err(|e| anyhow::anyhow!("Cannot initialise HTTPS: {e}"))?;
-    let official = s == "https://keepass.info/plugins.html";
+    let official = s == "https://keepass.info/plugins.html" || s == FAVICON_FEED;
     let api = github && u.host_str() == Some("api.github.com");
     if api {
         check_quota(now_seconds(), API_RETRY.load(Ordering::Relaxed))?;
@@ -215,7 +223,7 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
     let r = r.error_for_status().map_err(|e| e.without_url())?;
     ensure!(
         !official || r.url().as_str() == s,
-        "Unexpected KeePass directory redirect"
+        "Unexpected metadata redirect"
     );
     ensure!(
         r.content_length().unwrap_or(0) <= max as u64,

@@ -55,7 +55,8 @@ const opts = (list, value) =>
     .join("");
 const pluginNames = {
   "fluenttheme.dll": "Fluent Theme",
-  "faviconextractor.dll": "KeePass Favicon Extractor",
+  "faviconextractor.dll": "Favicon Extractor",
+  "keepasspluginupdates.dll": "KeePass Plugin Updates",
   "haveibeenpwnedplugin.dll": "Have I Been Pwned",
   "customicondashboarderplugin.dll": "Custom Icon Dashboarder",
   "qrcodegenerator.plgx": "QR Code Generator",
@@ -90,7 +91,15 @@ function tile(f, big = false) {
   return `<span class="tile ${c} ${big ? "large" : ""}">${i === "theme" ? paint : ico(i, big ? 28 : 21)}</span>`;
 }
 const modes = { ask: "Ask first", auto: "Automatic", off: "Disabled" };
+const rowKey = (x) => (x.folder ? x.folder + "\\" + x.file : x.file);
 function status(x) {
+  if (x.folder) {
+    if (x.manual?.error) return ["Check failed", "bad"];
+    if (x.newer) return ["View update", "info", "openWebsite"];
+    if (!x.manual) return ["In subfolder", ""];
+    if (!x.manual.latest) return ["Not checked", ""];
+    return x.current ? ["Up to date", "good"] : ["Check version", "warn"];
+  }
   if (x.missing) return ["File missing", "bad"];
   if (!x.rule) return x.hint ? ["Recognised", "info"] : ["Not tracked", ""];
   if (x.rule.mode === "off") return ["Disabled", ""];
@@ -325,7 +334,9 @@ function renderFooter() {
 function render() {
   hideMenu();
   colors();
-  let count = S.items.filter((i) => i.pending).length;
+  const ready = S.items.filter((i) => i.pending).length;
+  const count = ready + S.items.filter((i) => i.newer).length;
+  const canTrack = S.items.some((i) => !i.folder && !i.missing);
   const nav = (id, n, v) =>
     `<button data-do="${id}" class="nav ${page === id ? "active" : ""}" ${page === id ? 'aria-current="page"' : ""}>${ico(id, 19)}${n}${v != null ? `<span class="counter">${v}</span>` : ""}</button>`;
   $("nav").innerHTML =
@@ -357,15 +368,19 @@ function render() {
   const failed = S.items.filter(
     (x) =>
       x.missing ||
+      x.manual?.error ||
       (x.rule && x.rule.mode !== "off" && (x.rule.error || x.changed)),
   ).length;
   const tracked = S.items.filter(
     (x) => x.rule && x.rule.mode !== "off" && !x.missing,
   ).length;
-  const single = !updates && S.items.length === 1;
+  const single = !updates && S.items.length === 1 && !S.items[0].folder;
   const sub = updates
     ? count
-      ? count + " ready to install"
+      ? count +
+        (ready === count
+          ? " ready to install"
+          : " available · " + (count - ready) + " manual")
       : "Check your tracked plugins"
     : S.items.length +
       (S.items.some((x) => x.missing) ? " listed" : " installed") +
@@ -375,7 +390,7 @@ function render() {
   const warning = failed
     ? `<div class="line warning">${ico("alert", 17)}${failed} ${failed === 1 ? "plugin needs" : "plugins need"} attention.${btn("history", "View activity", "right", "link")}</div>`
     : "";
-  const head = `<header><div><h1>${updates ? "Updates" : "Plugins"}</h1><small>${sub}</small></div><div class="tools">${!updates ? folderButton() : ""}${single ? btn("refresh", "Rescan folder", "scan") : ""}${!updates && !single ? btn("add", "Track plugin", "plus") : ""}${tracked ? btn("check", "Check for updates", "updates", updates && count ? "" : "primary") : ""}${updates && count ? btn("all", "Update all", "go", "primary") : updates && !tracked ? btn("plugins", "View plugins", "plugins", "primary") : ""}</div></header>`;
+  const head = `<header><div><h1>${updates ? "Updates" : "Plugins"}</h1><small>${sub}</small></div><div class="tools">${!updates ? folderButton() : ""}${single ? btn("refresh", "Rescan folder", "scan") : ""}${!updates && !single && canTrack ? btn("add", "Track plugin", "plus") : ""}${tracked || S.items.some((i) => i.manual) ? btn("check", "Check for updates", "updates", updates && ready ? "" : "primary") : ""}${updates && ready ? btn("all", ready === count ? "Update all" : "Update ready plugins", "go", "primary") : updates && !tracked && !count ? btn("plugins", "View plugins", "plugins", "primary") : ""}</div></header>`;
   if (single) {
     selected = S.items[0].file;
     $("main").innerHTML =
@@ -412,9 +427,9 @@ function matching() {
     .map((x, i) => ({ ...x, i }))
     .filter(
       (x) =>
-        (page === "plugins" || x.pending) &&
+        (page === "plugins" || x.pending || x.newer) &&
         (filter === "all" || (x.rule?.mode || "none") === filter) &&
-        (x.file + " " + nameOf(x.file))
+        (rowKey(x) + " " + nameOf(x.file))
           .toLowerCase()
           .includes(query.toLowerCase()),
     );
@@ -422,26 +437,27 @@ function matching() {
 function rows() {
   const list = matching();
   const all = document.querySelector('[data-do="all"]');
-  if (all) all.disabled = !list.length;
+  if (all) all.disabled = !list.some((x) => x.pending);
   if (!list.length) {
     $("table").innerHTML =
-      `<div class="center">${ico(query || filter !== "all" ? "search" : document.querySelector(".warning") ? "alert" : "updates", 30)}<h3>${query || filter !== "all" ? "No matching plugins" : document.querySelector(".warning") ? "Resolve the issues above and check again" : !S.items.some((x) => x.rule && x.rule.mode !== "off") ? "Track a plugin to check for updates" : S.checked ? "No pending updates" : "Check for updates to get started"}</h3></div>`;
+      `<div class="center">${ico(query || filter !== "all" ? "search" : document.querySelector(".warning") ? "alert" : "updates", 30)}<h3>${query || filter !== "all" ? "No matching plugins" : document.querySelector(".warning") ? "Resolve the issues above and check again" : !S.items.some((x) => x.manual || (x.rule && x.rule.mode !== "off")) ? "Track a plugin to check for updates" : S.checked ? "No pending updates" : "Check for updates to get started"}</h3></div>`;
     $("detail").innerHTML = "";
     return;
   }
-  if (!list.some((i) => i.file === selected)) selected = list[0].file;
+  if (!list.some((i) => rowKey(i) === selected)) selected = rowKey(list[0]);
   $("table").innerHTML =
     `<table aria-label="KeePass plugins"><colgroup><col style="width:32%"><col style="width:13%"><col style="width:13%"><col style="width:20%"><col style="width:22%"></colgroup><thead><tr><th>Plugin</th><th>Installed</th><th>Latest</th><th>Update mode</th><th>Status</th></tr></thead><tbody>${list
       .map((x) => {
-        return `<tr data-i="${x.i}" tabindex="${selected === x.file ? 0 : -1}" aria-selected="${selected === x.file}" class="${selected === x.file ? "selected" : ""}"><td><div class="item">${tile(x.file)}<div class="clip"><div class="name clip" title="${esc(nameOf(x.file))}">${esc(nameOf(x.file))}</div><small class="clip" title="${esc(x.file)}">${esc(x.file)}</small></div></div></td><td>${ver(x.current)}</td><td><span class="${x.pending ? "newver" : ""}">${ver(x.rule?.latest?.tag)}</span></td><td>${modeText(x)}</td><td>${badge(x)}</td></tr>`;
+        return `<tr data-i="${x.i}" tabindex="${selected === rowKey(x) ? 0 : -1}" aria-selected="${selected === rowKey(x)}" class="${selected === rowKey(x) ? "selected" : ""}"><td><div class="item">${tile(x.file)}<div class="clip"><div class="name clip" title="${esc(nameOf(x.file))}">${esc(nameOf(x.file))}</div><small class="clip" title="${esc(rowKey(x))}">${esc(x.file)}</small></div></div></td><td>${ver(x.current)}</td><td><span class="${x.pending || x.newer ? "newver" : ""}">${ver(x.manual?.latest || x.rule?.latest?.tag)}</span></td><td>${modeText(x)}</td><td>${badge(x)}</td></tr>`;
       })
       .join("")}</tbody></table>`;
   detail();
 }
 function current() {
-  return S?.items.find((x) => x.file === selected);
+  return S?.items.find((x) => rowKey(x) === selected);
 }
 function modeText(x) {
+  if (x.folder) return "Manual";
   if (
     x.rule?.mode === "auto" &&
     x.signature !== "Verified" &&
@@ -459,6 +475,15 @@ function modeText(x) {
 }
 function badge(x) {
   const [label, tone, command] = status(x);
+  if (command === "openWebsite") {
+    return btn(
+      command,
+      label,
+      "external",
+      "badge " + tone,
+      "View update for " + nameOf(x.file) + " on GitHub",
+    );
+  }
   if (command === "update") {
     const name = esc(nameOf(x.file));
     return `<button type="button" data-do="update" class="badge ${tone}" aria-label="Update ready for ${name}" title="Review update for ${name}">${ico("go", 14)}${label}</button>`;
@@ -474,35 +499,51 @@ function detail() {
   const r = x.rule,
     f = r?.feed,
     single = $("detail").classList.contains("single");
-  const error = x.missing
-    ? "File unavailable. Check the Plugins folder or stop tracking this file."
-    : x.changed
-      ? "Local file changed. Review the version and source before saving again."
-      : r?.error;
+  const error =
+    x.manual?.error ||
+    (x.missing
+      ? "File unavailable. Check the Plugins folder or stop tracking this file."
+      : x.changed
+        ? "Local file changed. Review the version and source before saving again."
+        : r?.error);
   const artwork = `<svg class="waves" viewBox="0 0 580 162" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="ribbon" x2="1" y2=".2"><stop stop-color="#704cfa" stop-opacity="0"/><stop offset=".48" stop-color="#8051ee"/><stop offset=".8" stop-color="#4485ff"/><stop offset="1" stop-color="#15ceed"/></linearGradient></defs><path d="M0 170 C160 184 240 67 370 81 S505 87 600 -10 V180H0" fill="url(#ribbon)" opacity=".35"/><path d="M0 170 C225 194 252 91 400 109 S510 90 600 33 V180H0" fill="url(#ribbon)" opacity=".5"/><path d="M0 170 C200 180 320 104 408 132 S527 121 600 65 V180H0" fill="url(#ribbon)" opacity=".75"/></svg>`;
   $("detail").innerHTML = `<div class="box summary">
- <div class="feature">${artwork}<div class="row">${tile(x.file, true)}<div class="clip"><div class="row"><h2 class="clip" title="${esc(nameOf(x.file))}">${esc(nameOf(x.file))}</h2>${single ? badge(x) : ""}</div><small class="clip">${single ? esc(x.file) + "   ·   " + (r ? modeText(x) : "Not tracked") : x.pending ? `Installed ${ver(x.current)} &nbsp; → &nbsp; Latest ${ver(r.latest.tag)}` : esc(x.file)}</small></div>
+ <div class="feature">${artwork}<div class="row">${tile(x.file, true)}<div class="clip"><div class="row"><h2 class="clip" title="${esc(nameOf(x.file))}">${esc(nameOf(x.file))}</h2>${single ? badge(x) : ""}</div><small class="clip">${single ? esc(x.file) + "   ·   " + (r ? modeText(x) : "Not tracked") : x.pending ? `Installed ${ver(x.current)} &nbsp; → &nbsp; Latest ${ver(r.latest.tag)}` : esc(rowKey(x))}</small></div>
  ${single ? "" : actions()}</div></div>
  ${single ? `<div class="stats"><div>Installed<strong>${ver(x.current)}</strong></div><div>Latest release<strong>${ver(r?.latest?.tag)}</strong></div><div>Last checked<strong>${esc(r?.checked || "Never")}</strong></div></div><div class="singleActions row">${!r ? "<p>Choose a trusted source<small>Confirm where to get updates and when to install them.</small></p>" : ""}${actions()}</div>` : ""}
  ${error ? `<div class="error">${esc(error)}</div>` : ""}
- <div class="cards">
+ ${
+   x.folder
+     ? bundleDetails(x)
+     : `<div class="cards">
  <div class="card"><h3 class="row">${ico("branch")}Update source</h3>
  ${field(f?.url ? "Download" : r ? "Repository" : "Suggested", f?.repo || f?.url || x.hint || "Choose a source")}
  ${field("Channel", r ? (f.repo ? (f.beta ? "Include previews" : "Stable") : "Pinned download") : "Not set")}
  ${field("Release file", f?.asset || x.file)}</div>
  <div class="card"><h3 class="row">${ico("shield")}File protection</h3>
  ${field("Signature", x.signature)}${field("Download check", r?.latest?.digest ? "SHA-256 required" : "Not configured")}
- ${field("Rollback", x.backup ? "Available · " + (r.previous || "previous file") : "No backup yet")}</div></div></div>
+ ${field("Rollback", x.backup ? "Available · " + (r.previous || "previous file") : "No backup yet")}</div></div>`
+ }</div>
 `;
   function actions() {
     const more =
       '<button data-do="more" aria-haspopup="menu" aria-controls="pluginMenu" aria-expanded="false" aria-label="More plugin actions" title="More plugin actions (Shift+F10)">' +
       ico("more") +
       "</button>";
+    if (x.folder)
+      return `<div class="tools">${x.website ? btn("openWebsite", "View releases", "external", x.newer ? "primary" : "") : btn("openPlugins", "Open Plugins folder", "folder")}${more}</div>`;
     if (x.missing)
       return `<div class="tools">${btn("remove", "Stop tracking", "x")}${more}</div>`;
     return `<div class="tools">${r?.latest ? btn("notes", "Release notes", "notes", "flat") : ""}${x.backup ? btn("restore", "", "history", "", "Restore previous version") : ""}${r ? btn("edit", "Manage", "settings") : btn("edit", "Set up updates", "plus", "primary")}${x.pending && !r?.error ? btn("update", "Update", "go", "primary") : ""}${more}</div>`;
   }
+}
+function bundleDetails(x) {
+  return `<div class="cards"><div class="card"><h3 class="row">${ico("folder")}Plugin folder</h3>
+    ${field("Location", "Plugins\\" + x.folder)}
+    ${field("Installed", x.current)}
+    </div><div class="card"><h3 class="row">${ico("updates")}Manual updates</h3>
+    <span>Keep the plugin and its supporting files together. Follow the publisher’s installation instructions.</span>
+    ${x.manual ? field("Last checked", x.manual.checked || "Never") : ""}</div></div>`;
 }
 function folderButton() {
   return S.root && !S.issue
@@ -1171,14 +1212,14 @@ function confirmAction(title, body, id, label) {
 }
 function add() {
   const list = S.items.flatMap((x, i) =>
-    x.missing ? [] : [[i, x.file + (x.rule ? "  •  Tracked" : "")]],
+    x.missing || x.folder ? [] : [[i, x.file + (x.rule ? "  •  Tracked" : "")]],
   );
   if (!list.length)
     return toast("Rescan the Plugins folder after installing a plugin.");
-  const start = S.items.findIndex((x) => !x.rule);
+  const start = S.items.findIndex((x) => !x.rule && !x.folder && !x.missing);
   show(
     "Track a plugin",
-    `<p>Choose an installed plugin to manage.</p><label>Plugin file<select id="file">${opts(list, Math.max(start, 0))}</select></label>
+    `<p>Choose an installed plugin to manage.</p><label>Plugin file<select id="file">${opts(list, start < 0 ? list[0][0] : start)}</select></label>
  <p class="hint">KPAU only updates existing DLL and PLGX files. To add a new plugin, install it in KeePass first and rescan.</p>`,
     cancel() + btn("pick", "Continue", "", "primary"),
   );
@@ -1561,7 +1602,11 @@ function action(id, lookupFile) {
         action("discover", x.file);
         break;
       }
-      send("openWebsite", { file: x.file, website: x.website ?? null });
+      send("openWebsite", {
+        file: x.file,
+        folder: x.folder,
+        website: x.website ?? null,
+      });
       break;
     case "uninstall":
       show(
@@ -1653,7 +1698,7 @@ function action(id, lookupFile) {
   }
 }
 function selectRow(tr) {
-  selected = S.items[+tr.dataset.i].file;
+  selected = rowKey(S.items[+tr.dataset.i]);
   document.querySelectorAll("tr[data-i]").forEach((t) => {
     t.tabIndex = tr === t ? 0 : -1;
     t.classList.toggle("selected", tr === t);
@@ -1702,7 +1747,7 @@ function showMenu(anchor, point) {
       ? item("update", "Review update…", "go")
       : "") +
     (x.rule?.latest ? item("notes", "Release notes", "notes") : "") +
-    (!x.missing
+    (!x.missing && !x.folder
       ? item(
           "edit",
           x.rule ? "Manage updates…" : "Set up updates…",
@@ -1710,18 +1755,24 @@ function showMenu(anchor, point) {
         )
       : "") +
     (x.backup ? item("restore", "Restore previous version…", "history") : "") +
-    (!x.missing || x.rule?.latest ? divider : "") +
+    ((!x.missing && !x.folder) || x.rule?.latest ? divider : "") +
     item(
       "openWebsite",
-      x.website ? "Open plugin website" : "Browse KeePass plugins",
+      x.manual
+        ? "View releases"
+        : x.website
+          ? "Open plugin website"
+          : "Browse KeePass plugins",
       "external",
       "",
       x.website || "Search the KeePass directory in KPAU",
     ) +
     item("openPlugins", "Open Plugins folder", "folder") +
-    divider +
+    (x.folder ? "" : divider) +
     (x.rule ? item("remove", "Stop tracking…", "x") : "") +
-    (!x.missing ? item("uninstall", "Remove plugin…", "trash", "danger") : "");
+    (!x.missing && !x.folder
+      ? item("uninstall", "Remove plugin…", "trash", "danger")
+      : "");
   menu.hidden = false;
   $("detail")
     ?.querySelector('[data-do="more"]')

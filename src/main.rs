@@ -2,6 +2,7 @@
 mod background;
 mod catalogue;
 mod install;
+mod inventory;
 mod manager;
 mod recovery;
 mod scheduler;

@@ -241,6 +241,7 @@ fn default_app_feed() -> String {
 #[serde(default)]
 pub struct State {
     pub root: PathBuf,
+    pub favicon: crate::inventory::FaviconCheck,
     pub rules: Vec<Rule>,
     pub history: Vec<Value>,
     pub removed: Vec<crate::recovery::Removed>,
@@ -343,12 +344,28 @@ impl State {
             .insert(0, json!({"time":now(),"text":msg,"kind":kind}));
         self.history.truncate(100);
     }
-    fn rows(&self, nested: &mut Vec<String>) -> Result<Vec<Value>> {
+    fn bundles(&self, names: &mut Vec<String>) -> Result<Vec<Value>> {
         if self.root.as_os_str().is_empty() {
             return Ok(vec![]);
         }
         check_root(&self.root)?;
         let mut items = vec![];
+        for item in fs::read_dir(self.root.join("Plugins"))?.flatten() {
+            if item.file_type().is_ok_and(|t| t.is_dir()) {
+                items.extend(crate::inventory::subfolder(
+                    &item.path(),
+                    &self.favicon,
+                    names,
+                ));
+            }
+        }
+        Ok(items)
+    }
+    fn rows(&self, nested: &mut Vec<String>) -> Result<Vec<Value>> {
+        if self.root.as_os_str().is_empty() {
+            return Ok(vec![]);
+        }
+        let mut items = self.bundles(nested)?;
         let mut remaining: std::collections::HashMap<_, _> = self
             .rules
             .iter()
@@ -356,19 +373,7 @@ impl State {
             .collect();
         for item in fs::read_dir(self.root.join("Plugins"))? {
             let Ok(item) = item else { continue };
-            // Discover also recognises plugins packaged in their own folder.
-            // Keep those files outside the single-file management and update paths.
-            if item.file_type().is_ok_and(|t| t.is_dir()) {
-                if plain(&item.path()).is_ok_and(|m| m.is_dir())
-                    && let Ok(children) = fs::read_dir(item.path())
-                {
-                    for child in children.flatten() {
-                        let name = child.file_name().to_string_lossy().into_owned();
-                        if filename(&name) && plain(&child.path()).is_ok_and(|m| m.is_file()) {
-                            nested.push(name);
-                        }
-                    }
-                }
+            if !item.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }
             let file = item.file_name().to_string_lossy().into_owned();
@@ -389,7 +394,7 @@ impl State {
             } else if dll {
                 file_version(&p)
             } else {
-                String::new()
+                crate::inventory::plgx_version(&data).unwrap_or_default()
             };
             let sig = if dll { signature(&p) } else { "PLGX package" };
             items.push(json!({"file":file,"hint":suggestion(&file),"website":website(&file,r),"rule":r,"current":current,"local":local,"changed":changed,"signature":sig,"pending":!changed&&r.is_some_and(|r|r.pending()&&r.mode!="off"&&r.error.is_empty()),"backup":r.is_some_and(|r|!r.backup_hash.is_empty()&&backup(&p).exists())}));
@@ -523,6 +528,31 @@ impl State {
         let mut installed = 0;
         let mut available = 0;
         let mut changed = false;
+        // Bundles are never passed to the installer or scheduled checker.
+        if source == "check" {
+            let bundles = self.bundles(&mut vec![])?;
+            let detect = |x: &&Value| x["manual"].is_object();
+            let count = bundles.iter().filter(detect).count();
+            if count != 0 {
+                checked += count;
+                match self.favicon.refresh() {
+                    Ok(()) => {
+                        available += bundles
+                            .iter()
+                            .filter(detect)
+                            .filter(|x| {
+                                self.favicon
+                                    .newer(x["current"].as_str().unwrap_or_default())
+                            })
+                            .count()
+                    }
+                    Err(e) => {
+                        alerts += 1;
+                        self.log(&format!("Favicon Extractor • {e:#}"), "error");
+                    }
+                }
+            }
+        }
         let service = source == "foreground" && self.use_service();
         for i in 0..self.rules.len() {
             if self.rules[i].mode == "off"
@@ -641,6 +671,7 @@ impl State {
                         "Confirm changing installation before clearing sources."
                     );
                     self.rules.clear();
+                    self.favicon = Default::default();
                     self.checked.clear();
                     self.last_check_epoch = 0;
                     self.last_report = 0;
@@ -992,14 +1023,22 @@ pub(crate) fn dispatch_with_status(
             .as_str()
             .filter(|f| filename(f))
             .context("Invalid plugin")?;
-        let rule = state
-            .rules
-            .iter()
-            .find(|r| r.file.eq_ignore_ascii_case(file));
-        if rule.is_none() {
-            target(&state.root, file)?;
-        }
-        let url = website(file, rule);
+        let url = if let Some(folder) = q["folder"].as_str() {
+            state
+                .bundles(&mut vec![])?
+                .into_iter()
+                .find(|row| row["folder"] == folder && row["file"] == file)
+                .and_then(|row| row["website"].as_str().map(str::to_owned))
+        } else {
+            let rule = state
+                .rules
+                .iter()
+                .find(|r| r.file.eq_ignore_ascii_case(file));
+            if rule.is_none() {
+                target(&state.root, file)?;
+            }
+            website(file, rule)
+        };
         ensure!(
             q["website"] == json!(url),
             "Plugin source changed. Refresh the list."

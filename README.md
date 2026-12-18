@@ -71,7 +71,7 @@ This checks the file against the published checksum. A compromised release accou
 
 **Direct install only** identifies listings with an installation route. Some projects publish several ambiguous files or require an installer. If KPAU cannot identify a suitable package, use **Open on KeePass** and follow the author’s instructions.
 
-Search works locally after the first successful directory download. KPAU can display the cached directory if a refresh fails. Installed badges use filenames and tracked repositories, so renamed plugins may be missed. Discover recognises files one subfolder deep, while file management applies to the top level only.
+Search works locally after the first successful directory download. KPAU can display the cached directory if a refresh fails. Installed badges use filenames and tracked repositories, so renamed plugins may be missed. Plugins and Discover recognise plugins one subfolder deep. Subfolder plugins are marked **Manual** so their support files stay together. **Check for updates** also checks the supported Favicon Extractor feed. Choose **View update** to see the full release. KPAU can read installed versions from PLGX packages with a numeric assembly version in AssemblyInfo.cs.
 
 ## Track an existing plugin
 

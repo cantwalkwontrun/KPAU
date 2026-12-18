@@ -71,7 +71,7 @@ const data = (f) =>
                   digest: "b".repeat(64),
                   notes: "<test> notes",
                 },
-                checked: "12 Dec 2026, 16:00",
+                checked: "01 Jan 2025, 12:00",
                 mode: i ? "ask" : "auto",
               },
       };
@@ -82,7 +82,7 @@ const data = (f) =>
       items,
       theme: "light",
       kp: "2.62",
-      build: "0.7.5",
+      build: "0.7.6",
       task: "ready",
       writable: true,
       due_in: 3600,
@@ -94,7 +94,7 @@ const data = (f) =>
       root: "C:\\KeePass",
       notify: true,
       hours: 24,
-      checked: "12 Dec 2026, 16:00",
+      checked: "01 Jan 2025, 12:00",
       accent: "#0067c0",
       history: [],
     };
@@ -130,6 +130,74 @@ const data = (f) =>
     state.theme = "dark";
     await push();
     await snap("dark");
+    const bundle = {
+      file: "FaviconExtractor.dll",
+      folder: "FaviconExtractor",
+      current: "1.0.0.4",
+      website:
+        "https://github.com/cantwalkwontrun/KeepassFaviconExtractor/releases",
+      manual: { latest: "1.2.0", checked: "01 Jan 2025, 12:00" },
+      newer: true,
+      pending: false,
+    };
+    // Synthetic fixtures exercise selection and bulk actions without using a real inventory.
+    const inventory = [
+      { file: "Example.dll", current: "3.4" },
+      { file: "SampleTools.plgx", current: "1.7.3" },
+      bundle,
+      { file: "TestPlugin.dll", current: "2.1" },
+      { file: "Bundle.dll", folder: "Bundle", current: "1.0" },
+      { file: "SamplePlugin.plgx", current: "3.0.5" },
+    ];
+    const setItems = (items) =>
+      p.evaluate((state) => window.receive({ state }), { ...state, items });
+    await setItems(inventory);
+    await p.setViewportSize({ width: 1200, height: 1920 });
+    const favicon = p.locator("tr[data-i='2']");
+    await favicon.click();
+    assert((await p.locator("#detail").boundingBox()).y < 700);
+    await p.setViewportSize({ width: 1140, height: 960 });
+    await snap("inventory");
+    assert.equal(await p.locator("tr[data-i]").count(), 6);
+    assert.match(await favicon.innerText(), /1\.2\.0/);
+    assert.equal(await p.locator("#detail [data-do=edit]").count(), 0);
+    await favicon.click({ button: "right" });
+    assert.equal(
+      await p
+        .locator("#pluginMenu [data-do=uninstall], #pluginMenu [data-do=edit]")
+        .count(),
+      0,
+    );
+    await p.keyboard.press("Escape");
+    await click("add");
+    assert.equal(await p.locator("#file option").count(), 4);
+    await click("cancel");
+    await click("updates");
+    assert.equal(await p.locator("tr[data-i]").count(), 1);
+    assert.equal(await p.locator("[data-do=all]").count(), 0);
+    await p.locator("button.badge[data-do=openWebsite]").click();
+    assert.deepStrictEqual(await p.evaluate(() => sent), {
+      op: "openWebsite",
+      file: bundle.file,
+      folder: bundle.folder,
+      website: bundle.website,
+    });
+    await setItems([items[0], bundle]);
+    await click("all");
+    assert.equal(await p.evaluate(() => sent.op), "prepareUpdate");
+    await p.evaluate(() => receive({ running: false, canAsk: false }));
+    assert(await p.isVisible("dialog"));
+    assert(!(await p.locator("dialog").innerText()).includes("Favicon"));
+    assert((await p.locator("dialog").innerText()).includes("FluentTheme.dll"));
+    await click("cancel");
+    await click("plugins");
+    await setItems([bundle, { file: bundle.file, current: "0.9" }]);
+    await p.locator("tr[data-i='1']").click();
+    assert.equal(await p.locator("#detail [data-do=edit]").count(), 1);
+    await p.locator("tr[data-i='0']").click();
+    assert.equal(await p.locator("#detail [data-do=edit]").count(), 0);
+    await p.setViewportSize({ width: 1140, height: 780 });
+    await push();
     await p.evaluate(() => toast("Update cancelled. No changes were made."));
     assert(await p.isVisible("#toast svg"));
     assert.equal(
@@ -181,6 +249,8 @@ const data = (f) =>
             },
           ],
         };
+    // This mock represents a fresh directory, even with an older saved fixture.
+    catalogue.updated = Math.floor(Date.now() / 1000);
     await click("discover");
     assert.deepEqual(await p.evaluate(() => sent), {
       op: "catalogue",
