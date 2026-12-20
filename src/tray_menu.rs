@@ -17,11 +17,36 @@ fn scaled(dip: i32, dpi: u32) -> i32 {
     (dip * dpi as i32 + 48) / 96
 }
 
-// Anchor the corner nearest the pointer, so the popup grows into the work area.
-// Use signed virtual desktop coordinates, including monitors above/left of primary.
-fn anchor(mut p: POINT, work: RECT, dpi: u32) -> (POINT, u32) {
+// Anchor to the nearest reserved edge, including clicks inside the overflow
+// panel. Leave eight physical pixels plus the two-pixel native frame we clip.
+fn anchor(mut p: POINT, work: RECT, screen: RECT) -> (POINT, u32) {
     let mut flags = TPM_WORKAREA | TPM_RIGHTBUTTON | TPM_RETURNCMD;
-    let gap = scaled(10, dpi);
+    let gap = 8;
+    let edges = [
+        (
+            ABE_BOTTOM,
+            work.bottom < screen.bottom,
+            p.y.abs_diff(work.bottom),
+        ),
+        (ABE_TOP, work.top > screen.top, p.y.abs_diff(work.top)),
+        (ABE_LEFT, work.left > screen.left, p.x.abs_diff(work.left)),
+        (
+            ABE_RIGHT,
+            work.right < screen.right,
+            p.x.abs_diff(work.right),
+        ),
+    ];
+    let edge = edges
+        .into_iter()
+        .filter(|(_, reserved, _)| *reserved)
+        .min_by_key(|(_, _, distance)| *distance)
+        .map_or(ABE_BOTTOM, |(edge, _, _)| edge);
+    match edge {
+        ABE_LEFT => p.x = work.left,
+        ABE_RIGHT => p.x = work.right,
+        ABE_TOP => p.y = work.top,
+        _ => p.y = work.bottom,
+    }
     for (v, lo, hi, align) in [
         (&mut p.x, work.left, work.right, TPM_RIGHTALIGN),
         (&mut p.y, work.top, work.bottom, TPM_BOTTOMALIGN),
@@ -51,7 +76,7 @@ fn reserve(work: &mut RECT, screen: RECT, edge: u32, bar: RECT) {
     }
 }
 
-fn placement(p: POINT, dpi: u32) -> (POINT, u32) {
+fn placement(p: POINT) -> (POINT, u32) {
     unsafe {
         let monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
@@ -74,8 +99,13 @@ fn placement(p: POINT, dpi: u32) -> (POINT, u32) {
                     reserve(&mut info.rcWork, info.rcMonitor, edge, r);
                 }
             }
+        } else {
+            return (
+                p,
+                TPM_WORKAREA | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_BOTTOMALIGN,
+            );
         }
-        anchor(p, info.rcWork, dpi)
+        anchor(p, info.rcWork, info.rcMonitor)
     }
 }
 
@@ -411,7 +441,7 @@ pub fn show(x: i32, y: i32, theme: &str, count: usize) -> Option<Event> {
             }
         }
         let choice = if ok {
-            let (p, flags) = placement(POINT { x, y }, dpi);
+            let (p, flags) = placement(POINT { x, y });
             SetForegroundWindow(owner);
             let cmd = TrackPopupMenu(menu, flags, p.x, p.y, 0, owner, null());
             PostMessageW(owner, WM_NULL, 0, 0);
@@ -463,39 +493,62 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_scaled_gap_on_all_edges_of_a_secondary_monitor() {
+    fn anchors_overflow_clicks_to_each_reserved_edge_on_secondary_displays() {
         let work = RECT {
             left: -1920,
             top: -1080,
             right: -48,
             bottom: -60,
         };
-        for (dpi, gap) in [(96, 10), (120, 13), (144, 15), (192, 20)] {
-            for (x, expected_x, right) in [(-1930, -1920 + gap, false), (-1, -48 - gap, true)] {
-                for (y, expected_y, bottom) in [(-1100, -1080 + gap, false), (-5, -60 - gap, true)]
-                {
-                    let (p, flags) = anchor(POINT { x, y }, work, dpi);
-                    assert_eq!((p.x, p.y), (expected_x, expected_y));
-                    assert_eq!(flags & TPM_RIGHTALIGN != 0, right);
-                    assert_eq!(flags & TPM_BOTTOMALIGN != 0, bottom);
-                    assert_ne!(flags & TPM_WORKAREA, 0);
-                }
-            }
+        let click = POINT { x: -200, y: -220 };
+        for (screen, x, y, align) in [
+            (RECT { bottom: 0, ..work }, -200, -68, TPM_BOTTOMALIGN),
+            (RECT { top: -1140, ..work }, -200, -1072, TPM_TOPALIGN),
+            (
+                RECT {
+                    left: -1980,
+                    ..work
+                },
+                -1912,
+                -220,
+                TPM_LEFTALIGN,
+            ),
+            (RECT { right: 0, ..work }, -56, -220, TPM_RIGHTALIGN),
+        ] {
+            let (p, flags) = anchor(click, work, screen);
+            assert_eq!((p.x, p.y), (x, y));
+            assert_eq!(
+                flags
+                    & if y == click.y {
+                        TPM_RIGHTALIGN
+                    } else {
+                        TPM_BOTTOMALIGN
+                    },
+                align
+            );
+            assert_ne!(flags & TPM_WORKAREA, 0);
         }
     }
 
     #[test]
-    fn keeps_a_click_in_the_overflow_panel_near_the_pointer() {
-        let work = RECT {
+    fn keeps_the_same_physical_gap_for_different_taskbar_sizes() {
+        let screen = RECT {
             left: 0,
             top: 0,
             right: 1920,
-            bottom: 1032,
+            bottom: 1080,
         };
-        let (p, flags) = anchor(POINT { x: 1650, y: 920 }, work, 144);
-        assert_eq!((p.x, p.y), (1650, 920));
-        assert_ne!(flags & TPM_RIGHTALIGN, 0);
-        assert_ne!(flags & TPM_BOTTOMALIGN, 0);
+        for height in [40, 48, 72, 96] {
+            let work = RECT {
+                bottom: 1080 - height,
+                ..screen
+            };
+            for y in [1070, 920, 760] {
+                let (p, flags) = anchor(POINT { x: 1650, y }, work, screen);
+                assert_eq!((p.x, p.y), (1650, work.bottom - 8));
+                assert_ne!(flags & TPM_BOTTOMALIGN, 0);
+            }
+        }
     }
 
     #[test]
@@ -517,8 +570,8 @@ mod tests {
         reserve(&mut work, screen, ABE_BOTTOM, bar);
         reserve(&mut work, screen, ABE_BOTTOM, bar);
         assert_eq!(work.bottom, 1032);
-        let (p, _) = anchor(POINT { x: 1900, y: 1076 }, work, 96);
-        assert_eq!(p.y, 1022);
+        let (p, _) = anchor(POINT { x: 1900, y: 1076 }, work, screen);
+        assert_eq!(p.y, 1024);
         let side = RECT {
             left: -54,
             top: 0,

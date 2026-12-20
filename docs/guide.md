@@ -73,7 +73,7 @@ The notification icon uses a bright blue tile, a dark padlock and a white downlo
 
 **Minimise** and **X** both hide the desktop window and preserve your work. KPAU keeps running, including any update already in progress. Click its tray icon or open the desktop shortcut to return to the same window. If Windows groups the icon with hidden icons, use the arrow by the clock.
 
-The tooltip shows the number of pending updates when available. The menu follows your saved colour mode and leaves a gap beside the taskbar on the display you clicked. **View updates** includes the pending count when available. Windows high contrast uses the standard system menu.
+The tooltip shows the number of pending updates when available. The menu follows your saved colour mode and leaves at most 10 physical pixels beside the taskbar on the display you clicked, including when you use the hidden icons panel. **View updates** includes the pending count when available. Windows high contrast uses the standard system menu.
 
 Right-click the tray icon to use these shortcuts.
 

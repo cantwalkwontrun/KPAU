@@ -9,7 +9,6 @@ const esc = (s) =>
       ],
   );
 const paths = {
-  release: "M13 3.6A8.7 8.7 0 1 0 20.4 12M11.7 16V8.5m-3.3 3.3 3.3-3.3 3.3 3.3",
   info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.3",
   arrow: "M4 12h16m-6-6 6 6-6 6",
   discover: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-2.6 5.4L8 16l2.6-5.4Z",
@@ -1272,12 +1271,11 @@ function showAppUpdate(offer) {
   hideMenu();
   dialog.innerHTML = `<div class="appRelease">
     <div class="releaseHeader">
-      <div class="releaseIcon" aria-hidden="true">
-        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
-          <path d="${paths.release}"/>
-          <path fill="currentColor" stroke="none" d="M19 .5C19.6 4.1 20 4.5 23.5 5.2 20 5.8 19.6 6.3 19 9.8 18.4 6.3 18 5.8 14.5 5.2 18 4.5 18.4 4.1 19 .5Z"/>
-        </svg>
-      </div>
+      <svg class="releaseIcon" width="64" height="64" viewBox="0 0 144 144" aria-hidden="true">
+        <use href="#kpauLogo"/>
+        <circle cx="111" cy="111" r="30" fill="#205bd4" stroke="var(--layer)" stroke-width="6"/>
+        <path d="M111 125V97m-12 12 12-12 12 12" fill="none" stroke="white" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
       <div><h2 id="dtitle">What’s new</h2>
         <div class="releaseVersions" id="releaseVersions">
           <span>KPAU v${ver(S.build)} installed</span>${ico("arrow", 16)}
