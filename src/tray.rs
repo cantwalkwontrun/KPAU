@@ -5,7 +5,6 @@ use std::{
     fs::{File, TryLockError},
     path::Path,
     rc::Rc,
-    sync::Arc,
     time::Duration,
 };
 use tao::{
@@ -13,17 +12,15 @@ use tao::{
     platform::windows::EventLoopBuilderExtWindows,
     window::Window,
 };
-use tray_icon::{
-    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, MSG, PostMessageW, RegisterWindowMessageW,
 };
 
 pub const CLASS: &str = "KPAU.Desktop.Window";
 pub enum Event {
-    Response(String, Option<usize>),
+    Response(String, Option<usize>, Option<&'static str>),
+    Menu(i32, i32),
     Open,
     Updates,
     Quit,
@@ -84,13 +81,11 @@ fn tooltip(n: Option<usize>) -> String {
 pub struct Tray {
     icon: TrayIcon,
     tip: String,
+    theme: &'static str,
+    count: usize,
 }
 impl Tray {
     pub fn new(events: &EventLoop<Event>) -> Result<Self> {
-        let open = MenuItem::with_id("open", "Open KPAU", true, None);
-        let updates = MenuItem::with_id("updates", "View updates", true, None);
-        let quit = MenuItem::with_id("quit", "Quit KPAU", true, None);
-        let menu = Menu::with_items(&[&open, &updates, &PredefinedMenuItem::separator(), &quit])?;
         let tip = tooltip(None);
         let icon = TrayIconBuilder::new()
             .with_tooltip(&tip)
@@ -98,35 +93,44 @@ impl Tray {
             // Resource 2 has dedicated artwork rendered at each target size.
             .with_icon(Icon::from_resource(2, None)?)
             .with_menu_on_left_click(false)
-            .with_menu(Box::new(menu))
+            .with_menu_on_right_click(false)
             .build()
             .context("Tray icon unavailable")?;
         let proxy = events.create_proxy();
         TrayIconEvent::set_event_handler(Some(move |event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                let _ = proxy.send_event(Event::Open);
+            if let TrayIconEvent::Click {
+                button,
+                button_state: MouseButtonState::Up,
+                position,
+                ..
+            } = event
+            {
+                let command = match button {
+                    MouseButton::Left => Event::Open,
+                    MouseButton::Right => Event::Menu(position.x as i32, position.y as i32),
+                    _ => return,
+                };
+                let _ = proxy.send_event(command);
             }
         }));
-        let proxy = events.create_proxy();
-        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
-            let event = match event.id.0.as_str() {
-                "open" => Event::Open,
-                "updates" => Event::Updates,
-                "quit" => Event::Quit,
-                _ => return,
-            };
-            let _ = proxy.send_event(event);
-        })));
-        Ok(Self { icon, tip })
+        Ok(Self {
+            icon,
+            tip,
+            theme: "system",
+            count: 0,
+        })
     }
-    pub fn update(&mut self, n: usize) {
+    pub fn popup(&self, x: i32, y: i32) -> Option<Event> {
+        crate::tray_menu::show(x, y, self.theme, self.count)
+    }
+    pub fn update(&mut self, count: Option<usize>, theme: Option<&'static str>) {
+        if let Some(mode) = theme {
+            self.theme = mode;
+        }
+        let Some(n) = count else {
+            return;
+        };
+        self.count = n;
         let tip = tooltip(Some(n));
         if tip != self.tip {
             self.tip = tip;

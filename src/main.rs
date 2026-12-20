@@ -10,6 +10,7 @@ mod scheduler;
 mod self_update;
 mod source;
 mod tray;
+mod tray_menu;
 mod windows;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -52,6 +53,7 @@ fn run() -> Result<()> {
     };
     let mut tray_icon = tray::Tray::new(&events).ok();
     let proxy = events.create_proxy();
+    let menu_proxy = events.create_proxy();
     let icon = Icon::from_rgba(include_bytes!("../ui/logo.rgba").to_vec(), 64, 64)?;
     let window = WindowBuilder::new()
         .with_window_classname(tray::CLASS)
@@ -91,8 +93,12 @@ fn run() -> Result<()> {
                         .filter(|x| x["pending"] == true || x["newer"] == true)
                         .count()
                 });
+                let theme = ["state", "preferences", "saved"]
+                    .into_iter()
+                    .find_map(|key| result[key]["theme"].as_str())
+                    .map(windows::dialogs::mode);
                 if proxy
-                    .send_event(DesktopEvent::Response(result.to_string(), ready))
+                    .send_event(DesktopEvent::Response(result.to_string(), ready, theme))
                     .is_err()
                 {
                     break;
@@ -152,9 +158,14 @@ fn run() -> Result<()> {
                     *flow = ControlFlow::Exit
                 }
             }
-            Event::UserEvent(DesktopEvent::Response(s, ready)) => {
-                if let (Some(tray), Some(n)) = (&mut tray_icon, ready) {
-                    tray.update(n);
+            Event::UserEvent(DesktopEvent::Menu(x, y)) => {
+                if let Some(action) = tray_icon.as_ref().and_then(|tray| tray.popup(x, y)) {
+                    let _ = menu_proxy.send_event(action);
+                }
+            }
+            Event::UserEvent(DesktopEvent::Response(s, ready, theme)) => {
+                if let Some(tray) = &mut tray_icon {
+                    tray.update(ready, theme);
                 }
                 inflight.store(false, std::sync::atomic::Ordering::Release);
                 let _ = web.evaluate_script(&format!("window.receive({s})"));

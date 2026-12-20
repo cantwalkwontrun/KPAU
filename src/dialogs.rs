@@ -76,7 +76,7 @@ pub fn mode(theme: &str) -> &'static str {
     }
 }
 
-fn dark(theme: &str) -> bool {
+pub(crate) fn dark(theme: &str) -> bool {
     match mode(theme) {
         "dark" => true,
         "light" => false,
@@ -121,6 +121,18 @@ fn color(rgb: u32) -> u32 {
     rgb.swap_bytes() >> 8
 }
 
+pub(crate) fn high_contrast() -> bool {
+    unsafe {
+        let size = size_of::<HIGHCONTRASTW>() as u32;
+        let mut hc = HIGHCONTRASTW {
+            cbSize: size,
+            ..Default::default()
+        };
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut hc).cast(), 0) != 0
+            && hc.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+}
+
 struct Palette {
     layer: u32,
     pane: u32,
@@ -135,14 +147,7 @@ struct Palette {
 impl Palette {
     fn new(dark: bool) -> Self {
         unsafe {
-            let size = size_of::<HIGHCONTRASTW>() as u32;
-            let mut hc = HIGHCONTRASTW {
-                cbSize: size,
-                ..Default::default()
-            };
-            if SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut hc).cast(), 0) != 0
-                && hc.dwFlags & HCF_HIGHCONTRASTON != 0
-            {
+            if high_contrast() {
                 let ink = GetSysColor(COLOR_WINDOWTEXT);
                 let layer = GetSysColor(COLOR_WINDOW);
                 return Self {

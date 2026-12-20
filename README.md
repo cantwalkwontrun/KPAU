@@ -95,7 +95,7 @@ Under **Settings → Scheduled checks**, choose **Off**, **Hourly**, **Every 6 h
 | **Automatic** | The plugin can qualify for unattended installation under the conditions below. |
 | **Off** | KPAU skips checks for that plugin. The file stays installed. |
 
-On a new installation, leave KPAU running for scheduled checks. **Minimise** and **X** hide it in the notification area when the tray icon is available. Click the icon to return, or right-click for **View updates** and **Quit KPAU**. Enable **Windows notifications** for results and errors.
+On a new installation, leave KPAU running for scheduled checks. **Minimise** and **X** hide it in the notification area when the tray icon is available. Click to return, or right-click for **Open KPAU**, **View updates** and **Quit KPAU**. The menu follows your colour mode and shows the pending update count when available. Enable **Windows notifications** for results and errors.
 
 **Manual and in-app checks only report available updates.** Unattended installation requires a matching existing Windows scheduled task, the global **Install plugin updates automatically** switch, an Automatic rule, a writable folder, KeePass fully closed, a newer stable numeric GitHub release and valid signatures on both DLLs. KPAU does not create a scheduled task on first run.
 
