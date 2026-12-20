@@ -725,6 +725,11 @@ const data = (f) =>
     await p.fill("#query", "");
     await p.locator('tr[data-i="0"]').click();
     await p.mouse.move(0, 0);
+    await p.evaluate(() => window.trayAction("openPlugins"));
+    assert.deepEqual(await p.evaluate(() => sent), { op: "openPlugins" });
+    await p.evaluate(() => receive({ error: "Plugins folder unavailable" }));
+    assert.equal(await p.evaluate(() => native), "tray:show");
+    assert.equal(await p.innerText("#toast"), "Plugins folder unavailable");
     await click("openPlugins");
     assert.deepEqual(await p.evaluate(() => sent), { op: "openPlugins" });
     await p.evaluate(() => receive({}));
@@ -782,7 +787,14 @@ const data = (f) =>
     );
     assert.equal(await p.inputValue("#asset"), "test-{version}.plgx");
     await click("cancel");
-    await click("settings");
+    await p.evaluate(() => window.trayAction("check"));
+    assert.equal(await p.innerText("main h1"), "Updates");
+    assert.deepEqual(await p.evaluate(() => sent), { op: "check" });
+    await p.evaluate(() => window.trayAction("settings"));
+    assert.equal(await p.innerText("main h1"), "Updates");
+    await p.evaluate(() => receive({}));
+    await p.evaluate(() => window.trayAction("settings"));
+    assert.equal(await p.innerText("main h1"), "Settings");
     assert(await p.isDisabled('[data-do="saveSettings"]'));
     await snap("settings");
     assert.equal(
@@ -807,8 +819,15 @@ const data = (f) =>
     await p.selectOption("#hours", "1");
     await p.locator("#auto_app").check();
     assert.equal(await p.evaluate(() => native), "draft:on");
-    await p.evaluate(() => window.showUpdates());
-    assert(await p.isVisible("#auto_app"));
+    await p.evaluate(() => window.trayAction("updates"));
+    await p.evaluate(() => {
+      window.sent = null;
+      window.trayAction("check");
+      window.trayAction("settings");
+    });
+    assert.equal(await p.evaluate(() => sent), null);
+    assert.equal(await p.inputValue("#hours"), "1");
+    assert(await p.isChecked("#auto_app"));
     assert.equal(await p.evaluate(() => native), "draft:on");
     await p.evaluate(() => window.confirmClose());
     assert(await p.isVisible("#modal"));
@@ -937,7 +956,7 @@ const data = (f) =>
     await p.evaluate(() => receive({ needsClose: true, canAsk: true }));
     assert(await p.isVisible("[data-do=askExit]"));
     await click("cancel");
-    await p.evaluate(() => window.showUpdates());
+    await p.evaluate(() => window.trayAction("updates"));
     assert.equal(await p.innerText("main h1"), "Updates");
     items[1].pending = true;
     await push();
@@ -1150,8 +1169,15 @@ const data = (f) =>
     state.root = "";
     await push();
     await snap("empty");
+    await p.evaluate(() => {
+      window.sent = null;
+      window.trayAction("check");
+    });
+    assert.equal(await p.evaluate(() => sent), null);
     assert.equal(await p.locator("[data-do=openPlugins]").count(), 0);
     await click("choose");
+    assert(await p.isVisible("[data-do=browse]"));
+    await p.evaluate(() => window.trayAction("settings"));
     assert(await p.isVisible("[data-do=browse]"));
     await click("cancel");
     await p.evaluate(() => {

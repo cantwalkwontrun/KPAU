@@ -22,7 +22,10 @@ pub enum Event {
     Response(String, Option<usize>, Option<&'static str>),
     Menu(i32, i32),
     Open,
+    Check,
     Updates,
+    PluginsFolder,
+    Settings,
     Quit,
     Discard,
 }

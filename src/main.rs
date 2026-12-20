@@ -67,7 +67,7 @@ fn run() -> Result<()> {
     let busy = inflight.clone();
     let has_draft = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let draft = has_draft.clone();
-    let close_proxy = events.create_proxy();
+    let window_proxy = events.create_proxy();
     let (tx, rx) = mpsc::sync_channel::<String>(2);
     let _worker = thread::Builder::new()
         .name("KPAU worker".into())
@@ -139,8 +139,12 @@ fn run() -> Result<()> {
                     let _ = tx.try_send(q.into_body());
                     return;
                 }
+                "tray:show" => {
+                    let _ = window_proxy.send_event(DesktopEvent::Open);
+                    return;
+                }
                 "discard:close" => {
-                    let _ = close_proxy.send_event(DesktopEvent::Discard);
+                    let _ = window_proxy.send_event(DesktopEvent::Discard);
                     return;
                 }
                 _ => {}
@@ -171,9 +175,20 @@ fn run() -> Result<()> {
                 let _ = web.evaluate_script(&format!("window.receive({s})"));
             }
             Event::UserEvent(DesktopEvent::Open) => tray::show(&window),
-            Event::UserEvent(DesktopEvent::Updates) => {
+            Event::UserEvent(DesktopEvent::PluginsFolder) => {
+                // Leave the desktop hidden when Explorer opens successfully.
+                let _ = web.evaluate_script("window.trayAction?.('openPlugins')");
+            }
+            Event::UserEvent(
+                command @ (DesktopEvent::Updates | DesktopEvent::Check | DesktopEvent::Settings),
+            ) => {
                 tray::show(&window);
-                let _ = web.evaluate_script("window.showUpdates?.()");
+                let script = match command {
+                    DesktopEvent::Check => "window.trayAction?.('check')",
+                    DesktopEvent::Settings => "window.trayAction?.('settings')",
+                    _ => "window.trayAction?.('updates')",
+                };
+                let _ = web.evaluate_script(script);
             }
             Event::WindowEvent {
                 event: WindowEvent::Resized(_),

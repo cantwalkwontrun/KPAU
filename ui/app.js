@@ -235,6 +235,7 @@ window.receive = (r) => {
     return;
   }
   if (r.error) {
+    if (op === "openPlugins") window.ipc.postMessage("tray:show");
     if (op === "foreground") checkTimer = setTimeout(checkWhileOpen, 60000);
     if (op === "settings" && page === "settings") {
       const partial =
@@ -335,6 +336,12 @@ function renderFooter() {
   $("foot").innerHTML =
     `${ico("folder", 15)}<span class="clip" title="${esc(S.root)}">${S.root && !S.issue ? "KeePass " + esc(S.kp) + (S.running ? "  •  Running" : "  •  Closed") : "No installation selected"}</span><span class="spacer"></span>${S.checked ? "Last check  " + esc(S.checked) : "No checks yet"}`;
 }
+function isTracked(item) {
+  return item.rule && item.rule.mode !== "off" && !item.missing;
+}
+function canCheckPlugins() {
+  return S.root && !S.issue && S.items.some((i) => i.manual || isTracked(i));
+}
 function render() {
   hideMenu();
   colors();
@@ -375,9 +382,7 @@ function render() {
       x.manual?.error ||
       (x.rule && x.rule.mode !== "off" && (x.rule.error || x.changed)),
   ).length;
-  const tracked = S.items.filter(
-    (x) => x.rule && x.rule.mode !== "off" && !x.missing,
-  ).length;
+  const tracked = S.items.filter(isTracked).length;
   const single = !updates && S.items.length === 1 && !S.items[0].folder;
   const sub = updates
     ? count
@@ -394,7 +399,7 @@ function render() {
   const warning = failed
     ? `<div class="line warning">${ico("alert", 17)}${failed} ${failed === 1 ? "plugin needs" : "plugins need"} attention.${btn("history", "View activity", "right", "link")}</div>`
     : "";
-  const head = `<header><div><h1>${updates ? "Updates" : "Plugins"}</h1><small>${sub}</small></div><div class="tools">${!updates ? folderButton() : ""}${single ? btn("refresh", "Rescan folder", "scan") : ""}${!updates && !single && canTrack ? btn("add", "Track plugin", "plus") : ""}${tracked || S.items.some((i) => i.manual) ? btn("check", "Check for updates", "updates", updates && ready ? "" : "primary") : ""}${updates && ready ? btn("all", ready === count ? "Update all" : "Update ready plugins", "go", "primary") : updates && !tracked && !count ? btn("plugins", "View plugins", "plugins", "primary") : ""}</div></header>`;
+  const head = `<header><div><h1>${updates ? "Updates" : "Plugins"}</h1><small>${sub}</small></div><div class="tools">${!updates ? folderButton() : ""}${single ? btn("refresh", "Rescan folder", "scan") : ""}${!updates && !single && canTrack ? btn("add", "Track plugin", "plus") : ""}${canCheckPlugins() ? btn("check", "Check for updates", "updates", updates && ready ? "" : "primary") : ""}${updates && ready ? btn("all", ready === count ? "Update all" : "Update ready plugins", "go", "primary") : updates && !tracked && !count ? btn("plugins", "View plugins", "plugins", "primary") : ""}</div></header>`;
   if (single) {
     selected = S.items[0].file;
     $("main").innerHTML =
@@ -445,7 +450,7 @@ function rows() {
   if (all) all.disabled = !list.some((x) => x.pending);
   if (!list.length) {
     $("table").innerHTML =
-      `<div class="center">${ico(query || filter !== "all" ? "search" : document.querySelector(".warning") ? "alert" : "updates", 30)}<h3>${query || filter !== "all" ? "No matching plugins" : document.querySelector(".warning") ? "Resolve the issues above and check again" : !S.items.some((x) => x.manual || (x.rule && x.rule.mode !== "off")) ? "Track a plugin to check for updates" : S.checked ? "No pending updates" : "Check for updates to get started"}</h3></div>`;
+      `<div class="center">${ico(query || filter !== "all" ? "search" : document.querySelector(".warning") ? "alert" : "updates", 30)}<h3>${query || filter !== "all" ? "No matching plugins" : document.querySelector(".warning") ? "Resolve the issues above and check again" : !canCheckPlugins() ? "Track a plugin to check for updates" : S.checked ? "No pending updates" : "Check for updates to get started"}</h3></div>`;
     $("detail").innerHTML = "";
     return;
   }
@@ -810,13 +815,28 @@ function feedValid() {
   $("app_feed").focus();
   return false;
 }
-window.showUpdates = () => {
-  if (working || dialog.open || !S) return;
+window.trayAction = (id) => {
+  if (working || dialog.open || !S) {
+    if (id === "openPlugins") window.ipc.postMessage("tray:show");
+    if (dialog.open) dialog.focus();
+    else if (working) toast("Please wait for KPAU to finish this operation.");
+    return;
+  }
+  if (id === "openPlugins") {
+    action("openPlugins");
+    return;
+  }
+  if (id === "settings") {
+    if (page !== "settings") action("settings");
+    return;
+  }
+  if (id !== "updates" && id !== "check") return;
   if (draft) {
-    toast("Save or discard your settings before viewing updates.");
+    toast("Save or discard your settings before continuing.");
     return;
   }
   action("updates");
+  if (id === "check" && canCheckPlugins()) action("check");
 };
 window.confirmClose = () => {
   if (dialog.open) {

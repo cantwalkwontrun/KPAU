@@ -79,7 +79,38 @@ fn placement(p: POINT, dpi: u32) -> (POINT, u32) {
     }
 }
 
-const SEPARATOR: u32 = 4;
+// Menu IDs are one-based positions. Keep labels, icons and dispatch in sync
+// for both owner-drawn and standard high-contrast menus.
+type Item = (&'static str, u16, Option<Event>);
+const DIVIDER: Item = ("", 0, None);
+const ITEMS: [Item; 8] = [
+    ("Open KPAU", 0xe8a7, Some(Event::Open)),
+    ("Check for updates", 0xe72c, Some(Event::Check)),
+    ("View updates", 0xe896, Some(Event::Updates)),
+    DIVIDER,
+    ("Open Plugins folder", 0xed25, Some(Event::PluginsFolder)),
+    ("Settings", 0xe713, Some(Event::Settings)),
+    DIVIDER,
+    ("Quit KPAU", 0xe711, Some(Event::Quit)),
+];
+const LAST: u32 = ITEMS.len() as u32;
+
+fn labels(count: usize) -> [Vec<u16>; ITEMS.len()] {
+    ITEMS.map(|(text, _, event)| {
+        let mut label: Vec<u16> = text.encode_utf16().collect();
+        if count > 0 && matches!(event, Some(Event::Updates)) {
+            label.extend(format!(" ({count})").encode_utf16());
+        }
+        label.push(0);
+        label
+    })
+}
+
+fn selected(id: i32) -> Option<Event> {
+    let index = usize::try_from(id).ok()?.checked_sub(1)?;
+    let (_, _, command) = ITEMS.into_iter().nth(index)?;
+    command
+}
 
 struct Style {
     dpi: u32,
@@ -91,7 +122,7 @@ struct Style {
     line: u32,
     width: u32,
     row: u32,
-    labels: [Vec<u16>; 3],
+    labels: [Vec<u16>; ITEMS.len()],
     rounded: Cell<bool>,
 }
 impl Drop for Style {
@@ -106,7 +137,7 @@ impl Drop for Style {
     }
 }
 impl Style {
-    fn new(dpi: u32, theme: &str, labels: [Vec<u16>; 3]) -> Option<Self> {
+    fn new(dpi: u32, theme: &str, labels: [Vec<u16>; ITEMS.len()]) -> Option<Self> {
         if dialogs::high_contrast() {
             return None;
         }
@@ -178,7 +209,7 @@ impl Style {
     fn padding(&self, id: u32) -> (i32, i32) {
         match id {
             1 => (scaled(5, self.dpi), 0),
-            3 => (0, scaled(5, self.dpi)),
+            LAST => (0, scaled(5, self.dpi)),
             _ => (0, 0),
         }
     }
@@ -195,7 +226,7 @@ impl Style {
             }
             FillRect(dc, &r, self.background);
             let brush = GetStockObject(DC_BRUSH);
-            if item.itemID == SEPARATOR {
+            if ITEMS[index].2.is_none() {
                 SetDCBrushColor(dc, self.line);
                 let y = (r.top + r.bottom) / 2;
                 let line = RECT {
@@ -227,7 +258,7 @@ impl Style {
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, self.ink);
             let format = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
-            let glyph = [0xe8a7u16, 0xe896, 0xe711][index];
+            let glyph = ITEMS[index].1;
             SelectObject(dc, self.icons);
             let mut icon = RECT {
                 left: r.left + px(11),
@@ -285,10 +316,10 @@ unsafe extern "system" fn owner_proc(
         let style = &*(data as *const Style);
         if msg == WM_MEASUREITEM && wp == 0 && lp != 0 {
             let m = &mut *(lp as *mut MEASUREITEMSTRUCT);
-            if m.CtlType == ODT_MENU && (1..=SEPARATOR).contains(&m.itemID) {
+            if m.CtlType == ODT_MENU && (1..=LAST).contains(&m.itemID) {
                 let (top, bottom) = style.padding(m.itemID);
                 m.itemWidth = style.width;
-                m.itemHeight = if m.itemID == SEPARATOR {
+                m.itemHeight = if ITEMS[m.itemID as usize - 1].2.is_none() {
                     scaled(11, style.dpi) as u32
                 } else {
                     style.row + (top + bottom) as u32
@@ -298,7 +329,7 @@ unsafe extern "system" fn owner_proc(
         }
         if msg == WM_DRAWITEM && wp == 0 && lp != 0 {
             let item = &*(lp as *const DRAWITEMSTRUCT);
-            if item.CtlType == ODT_MENU && (1..=SEPARATOR).contains(&item.itemID) {
+            if item.CtlType == ODT_MENU && (1..=LAST).contains(&item.itemID) {
                 if !style.rounded.replace(true) {
                     EnumThreadWindows(
                         windows_sys::Win32::System::Threading::GetCurrentThreadId(),
@@ -315,13 +346,7 @@ unsafe extern "system" fn owner_proc(
 }
 
 pub fn show(x: i32, y: i32, theme: &str, count: usize) -> Option<Event> {
-    let updates = if count > 0 {
-        format!("View updates ({count})")
-    } else {
-        "View updates".into()
-    };
-    let labels = ["Open KPAU", &updates, "Quit KPAU"]
-        .map(|s| s.encode_utf16().chain([0]).collect::<Vec<_>>());
+    let labels = labels(count);
     unsafe {
         // A temporary owner on the clicked display picks up that monitor's DPI,
         // even when the desktop window is hidden on another display.
@@ -362,15 +387,16 @@ pub fn show(x: i32, y: i32, theme: &str, count: usize) -> Option<Event> {
         let mut ok = true;
         for (i, label) in labels.iter().enumerate() {
             let id = i + 1;
-            if id == 3 {
+            if ITEMS[i].2.is_none() {
                 let separator = MENUITEMINFOW {
                     cbSize: size_of::<MENUITEMINFOW>() as u32,
                     fMask: MIIM_FTYPE | MIIM_ID,
                     fType: MFT_SEPARATOR | if custom { MFT_OWNERDRAW } else { 0 },
-                    wID: SEPARATOR,
+                    wID: id as u32,
                     ..Default::default()
                 };
-                ok &= InsertMenuItemW(menu, 2, 1, &separator) != 0;
+                ok &= InsertMenuItemW(menu, i as u32, 1, &separator) != 0;
+                continue;
             }
             // Retain real strings for assistive technology even with custom paint.
             ok &= AppendMenuW(menu, MF_STRING, id, label.as_ptr()) != 0;
@@ -396,18 +422,45 @@ pub fn show(x: i32, y: i32, theme: &str, count: usize) -> Option<Event> {
         RemoveWindowSubclass(owner, Some(owner_proc), 1);
         DestroyMenu(menu);
         DestroyWindow(owner);
-        match choice {
-            1 => Some(Event::Open),
-            2 => Some(Event::Updates),
-            3 => Some(Event::Quit),
-            _ => None,
-        }
+        selected(choice)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_commands_keep_labels_and_dispatch_together() {
+        let rows = labels(2);
+        let names = rows.map(|r| String::from_utf16(&r[..r.len() - 1]).unwrap());
+        assert_eq!(
+            names,
+            [
+                "Open KPAU",
+                "Check for updates",
+                "View updates (2)",
+                "",
+                "Open Plugins folder",
+                "Settings",
+                "",
+                "Quit KPAU"
+            ]
+        );
+        assert_eq!(
+            labels(0)[2],
+            "View updates\0".encode_utf16().collect::<Vec<_>>()
+        );
+        assert!(matches!(selected(1), Some(Event::Open)));
+        assert!(matches!(selected(2), Some(Event::Check)));
+        assert!(matches!(selected(3), Some(Event::Updates)));
+        assert!(matches!(selected(5), Some(Event::PluginsFolder)));
+        assert!(matches!(selected(6), Some(Event::Settings)));
+        assert!(matches!(selected(8), Some(Event::Quit)));
+        for id in [-1, 0, 4, 7, 9] {
+            assert!(selected(id).is_none());
+        }
+    }
 
     #[test]
     fn keeps_a_scaled_gap_on_all_edges_of_a_secondary_monitor() {
