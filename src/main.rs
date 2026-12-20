@@ -19,7 +19,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::ControlFlow,
-    platform::windows::WindowBuilderExtWindows,
+    platform::{run_return::EventLoopExtRunReturn, windows::WindowBuilderExtWindows},
     window::{Icon, WindowBuilder},
 };
 use tray::Event as DesktopEvent;
@@ -48,7 +48,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     ensure!(args.len() == 1, "Unknown launch option");
-    let Some((_desktop_lock, events)) = tray::desktop(&dir)? else {
+    let Some((desktop_lock, mut events)) = tray::desktop(&dir)? else {
         return Ok(());
     };
     let mut tray_icon = tray::Tray::new(&events).ok();
@@ -68,6 +68,7 @@ fn run() -> Result<()> {
     let has_draft = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let draft = has_draft.clone();
     let window_proxy = events.create_proxy();
+    let worker_draft = has_draft.clone();
     let (tx, rx) = mpsc::sync_channel::<String>(2);
     let _worker = thread::Builder::new()
         .name("KPAU worker".into())
@@ -78,15 +79,25 @@ fn run() -> Result<()> {
                     bundle::discard();
                     continue;
                 }
+                let mut installing = false;
                 let result = (|| -> Result<Value> {
                     let q: Value = serde_json::from_str(&body)?;
                     ensure!(
                         !matches!(q["op"].as_str(), Some("scheduled" | "approve")),
                         "Unavailable command"
                     );
+                    installing = q["op"] == "appInstall";
+                    ensure!(
+                        !installing || !worker_draft.load(std::sync::atomic::Ordering::Acquire),
+                        "Save or discard your settings before updating KPAU."
+                    );
                     manager::dispatch(&dir, &q)
                 })()
                 .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+                if installing && let Some(digest) = result["restart"].as_str() {
+                    let _ = proxy.send_event(DesktopEvent::Restart(digest.to_owned()));
+                    break;
+                }
                 let ready = result["state"]["items"].as_array().map(|items| {
                     items
                         .iter()
@@ -154,9 +165,14 @@ fn run() -> Result<()> {
             }
         })
         .build(&window)?;
-    events.run(move |event, _, flow| {
+    let mut restart = None;
+    events.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::UserEvent(DesktopEvent::Restart(digest)) => {
+                restart = Some(digest);
+                *flow = ControlFlow::Exit;
+            }
             Event::UserEvent(DesktopEvent::Discard) => {
                 if !inflight.load(std::sync::atomic::Ordering::Acquire) {
                     *flow = ControlFlow::Exit
@@ -229,6 +245,16 @@ fn run() -> Result<()> {
             _ => {}
         }
     });
+    if let Some(digest) = restart {
+        // Release the WebView and single-instance lock before starting the
+        // verified replacement. Never relaunch a path supplied by the UI.
+        drop(web);
+        drop(ctx);
+        drop(window);
+        drop(desktop_lock);
+        self_update::restart(&digest)?;
+    }
+    Ok(())
 }
 fn main() {
     if let Err(e) = run() {

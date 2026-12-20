@@ -1,4 +1,4 @@
-//! Only an interactive launch may check for signed KPAU releases.
+//! Check signed desktop releases without installing until the user confirms.
 use crate::{
     source::*,
     windows::{file_version, read},
@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{ED25519, UnparsedPublicKey};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
 use url::Url;
 const KEY: &[u8; 32] = include_bytes!("release.pub");
@@ -16,6 +16,19 @@ struct Manifest {
     version: String,
     sha256: String,
     signature: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    notes_signature: String,
+}
+
+// Only verified release information crosses into the review dialog. Confirmation
+// is tied to the selected source, exact build and notes that were displayed.
+#[derive(Serialize)]
+pub struct Offer {
+    pub version: String,
+    notes: String,
+    review: String,
 }
 impl Manifest {
     fn newer(&self, key: &[u8], current: &str) -> Result<bool> {
@@ -24,7 +37,19 @@ impl Manifest {
         UnparsedPublicKey::new(&ED25519, key)
             .verify(msg.as_bytes(), &STANDARD.decode(&self.signature)?)
             .map_err(|_| anyhow::anyhow!("Invalid KPAU release signature"))?;
+        if !self.notes.is_empty() || !self.notes_signature.is_empty() {
+            let notes = format!(
+                "KPAU-notes-v1\n{}\n{}\n{}",
+                self.version, self.sha256, self.notes
+            );
+            UnparsedPublicKey::new(&ED25519, key)
+                .verify(notes.as_bytes(), &STANDARD.decode(&self.notes_signature)?)
+                .map_err(|_| anyhow::anyhow!("Invalid KPAU release notes signature"))?;
+        }
         Ok(version(&self.version)? > version(current)?)
+    }
+    fn review(&self, feed: &str) -> String {
+        hash(format!("{feed}\0{}\0{}\0{}", self.version, self.sha256, self.notes).as_bytes())
     }
     fn install(&self, exe: &Path, bytes: &[u8]) -> Result<()> {
         ensure!(
@@ -69,39 +94,98 @@ pub fn validate(feed: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn check(feed: &str) -> Result<Option<String>> {
-    validate(feed)?;
-    let exe = std::env::current_exe()?;
-    ensure!(
-        exe.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("KPAU.exe")),
-        "Keep the application named KPAU.exe"
-    );
-    let local = exe.with_file_name("Updates");
-    if feed.is_empty() && !local.join("KPAU.json").try_exists()? {
-        return Ok(None);
+struct Source<'a> {
+    feed: &'a str,
+    exe: std::path::PathBuf,
+}
+
+impl<'a> Source<'a> {
+    fn new(feed: &'a str) -> Result<Self> {
+        validate(feed)?;
+        let exe = std::env::current_exe()?;
+        ensure!(
+            exe.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("KPAU.exe")),
+            "Keep the application named KPAU.exe"
+        );
+        Ok(Self { feed, exe })
     }
-    let get = |name: &str, max: usize| -> Result<Vec<u8>> {
-        if feed.is_empty() {
-            let p = local.join(name);
+
+    fn get(&self, name: &str, max: usize) -> Result<Vec<u8>> {
+        if self.feed.is_empty() {
+            let p = self.exe.with_file_name("Updates").join(name);
             ensure!(
                 fs::metadata(&p)?.len() <= max as u64,
                 "KPAU release file too large"
             );
             read(&p)
         } else {
-            fetch(Url::parse(feed)?.join(name)?.as_ref(), false, max)
+            fetch(Url::parse(self.feed)?.join(name)?.as_ref(), false, max)
         }
-    };
-    let manifest: Manifest = serde_json::from_slice(&get("KPAU.json", 4096)?)?;
-    if !manifest.newer(KEY, env!("CARGO_PKG_VERSION"))? {
-        return Ok(None);
     }
-    manifest.install(&exe, &get("KPAU.exe", MAX)?)?;
-    Ok(Some(format!(
-        "KPAU {} installed. Reopen KPAU to use it.",
-        manifest.version
-    )))
+
+    fn latest(&self, key: &[u8], current: &str) -> Result<Option<Manifest>> {
+        if self.feed.is_empty()
+            && !self
+                .exe
+                .with_file_name("Updates")
+                .join("KPAU.json")
+                .try_exists()?
+        {
+            return Ok(None);
+        }
+        let manifest: Manifest = serde_json::from_slice(&self.get("KPAU.json", 4096)?)?;
+        Ok(manifest.newer(key, current)?.then_some(manifest))
+    }
+
+    fn install(&self, key: &[u8], current: &str, review: &str) -> Result<Manifest> {
+        ensure!(
+            valid_hash(review),
+            "Review the KPAU update before installing."
+        );
+        let manifest = self
+            .latest(key, current)?
+            .context("Update no longer available. Check again.")?;
+        ensure!(
+            manifest.review(self.feed) == review,
+            "The release changed. Check again to review the new version."
+        );
+        manifest.install(&self.exe, &self.get("KPAU.exe", MAX)?)?;
+        Ok(manifest)
+    }
+}
+
+pub fn check(feed: &str) -> Result<Option<Offer>> {
+    Ok(Source::new(feed)?
+        .latest(KEY, env!("CARGO_PKG_VERSION"))?
+        .map(|m| Offer {
+            review: m.review(feed),
+            version: m.version,
+            notes: m.notes,
+        }))
+}
+
+pub fn install(feed: &str, review: &str) -> Result<(String, String)> {
+    let m = Source::new(feed)?.install(KEY, env!("CARGO_PKG_VERSION"), review)?;
+    Ok((m.version, m.sha256))
+}
+
+pub fn restart(digest: &str) -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let exe = std::env::current_exe()?;
+    // Prevent replacement between the final content check and CreateProcess.
+    let file = fs::File::options()
+        .read(true)
+        .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+        .open(&exe)?;
+    ensure!(
+        hash(&read_limit(&file, MAX)?) == digest,
+        "The installed file changed. Check KPAU.exe before reopening it."
+    );
+    std::process::Command::new(&exe)
+        .spawn()
+        .context("KPAU was updated. Reopen it from your shortcut.")?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -111,6 +195,61 @@ mod tests {
         rand::SystemRandom,
         signature::{Ed25519KeyPair, KeyPair},
     };
+    #[test]
+    fn review_is_bound_to_signed_notes_source_and_binary() -> Result<()> {
+        let key = Ed25519KeyPair::from_pkcs8(
+            Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .unwrap()
+                .as_ref(),
+        )
+        .unwrap();
+        let pubkey = key.public_key().as_ref();
+        let dir = tempfile::tempdir()?;
+        let source = Source {
+            feed: "",
+            exe: dir.path().join("KPAU.exe"),
+        };
+        let updates = dir.path().join("Updates");
+        fs::create_dir(&updates)?;
+        fs::write(&source.exe, b"original")?;
+        assert!(source.latest(pubkey, "1.0")?.is_none());
+        let digest = hash(b"new build");
+        let signed = |msg: String| STANDARD.encode(key.sign(msg.as_bytes()).as_ref());
+        let mut metadata = serde_json::json!({
+            "version":"1.1","sha256":digest,
+            "signature": signed(format!("KPAU-win64-v1\n1.1\n{digest}\n")),
+            "notes":"New feature",
+            "notes_signature":signed(format!("KPAU-notes-v1\n1.1\n{digest}\nNew feature"))
+        });
+        let manifest = updates.join("KPAU.json");
+        fs::write(&manifest, serde_json::to_vec(&metadata)?)?;
+        let offer = source.latest(pubkey, "1.0")?.unwrap();
+        let review = offer.review("");
+        assert_ne!(review, offer.review("https://example.org/releases/"));
+        assert!(source.latest(pubkey, "1.1")?.is_none());
+        assert!(source.install(pubkey, "1.0", "").is_err());
+        metadata["notes"] = "Changed notes".into();
+        fs::write(&manifest, serde_json::to_vec(&metadata)?)?;
+        assert!(source.latest(pubkey, "1.0").is_err());
+        metadata["notes_signature"] =
+            signed(format!("KPAU-notes-v1\n1.1\n{digest}\nChanged notes")).into();
+        fs::write(&manifest, serde_json::to_vec(&metadata)?)?;
+        assert!(
+            source
+                .install(pubkey, "1.0", &review)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("release changed")
+        );
+        let latest = source.latest(pubkey, "1.0")?.unwrap();
+        fs::write(updates.join("KPAU.exe"), b"MZunexpected")?;
+        assert!(source.install(pubkey, "1.0", &latest.review("")).is_err());
+        assert_eq!(fs::read(&source.exe)?, b"original");
+        assert!(!dir.path().join("KPAU.previous.exe").exists());
+        Ok(())
+    }
+
     #[test]
     fn signed_newer_releases_only() -> Result<()> {
         let key = Ed25519KeyPair::from_pkcs8(
@@ -126,6 +265,8 @@ mod tests {
             version: "1.2.3".into(),
             sha256: digest,
             signature: STANDARD.encode(sig.as_ref()),
+            notes: String::new(),
+            notes_signature: String::new(),
         };
         assert!(m.newer(pubkey, "1.2.2")?);
         assert!(!m.newer(pubkey, "1.2.3")?);

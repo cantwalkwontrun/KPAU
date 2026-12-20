@@ -9,6 +9,9 @@ const esc = (s) =>
       ],
   );
 const paths = {
+  release: "M13 3.6A8.7 8.7 0 1 0 20.4 12M11.7 16V8.5m-3.3 3.3 3.3-3.3 3.3 3.3",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.3",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
   discover: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-2.6 5.4L8 16l2.6-5.4Z",
   removed: "M4 5h16v4H4zM6 9v11h12V9M12 17v-5m-3 3 3-3 3 3",
   more: "M5 12a.7.7 0 1 1-1.4 0 .7.7 0 1 1 1.4 0m7.7 0a.7.7 0 1 1-1.4 0 .7.7 0 1 1 1.4 0m7.7 0a.7.7 0 1 1-1.4 0 .7.7 0 1 1 1.4 0",
@@ -190,6 +193,7 @@ function send(op, extra = {}, done) {
       probe: "Looking up releases…",
       rule: "Saving source…",
       appCheck: "Checking for KPAU updates…",
+      appInstall: "Verifying and installing KPAU…",
     }[op] || "Working…";
   if (dialog.open && op !== "exitStatus") {
     $("error").textContent = "";
@@ -234,6 +238,7 @@ window.receive = (r) => {
     scheduleNext();
     return;
   }
+  if (r.history) S.history = r.history;
   if (r.error) {
     if (op === "openPlugins") window.ipc.postMessage("tray:show");
     if (op === "foreground") checkTimer = setTimeout(checkWhileOpen, 60000);
@@ -275,7 +280,7 @@ window.receive = (r) => {
     render();
     $("settingsTitle")?.focus();
   }
-  if (r.history) S.history = r.history;
+  if (op === "appCheck" && r.appUpdate) return showAppUpdate(r.appUpdate);
   if (r.state) {
     const entriesScroll = $("entries")?.scrollTop;
     const scroll = $("prefsBody")?.scrollTop;
@@ -670,8 +675,8 @@ function settings() {
  ${toggle("auto_plugins", "Install plugin updates automatically", "", "flash")}
  ${toggle("notify", "Windows notifications", "Show new results and errors when KPAU receives them.", "bell")}
  </div></section>
- <section class="section"><h2>Application updates</h2><div class="box">
- ${toggle("auto_app", "Update KPAU automatically", "Check for signed releases on launch. Updates take effect when you reopen KPAU.", "updates")}
+ <section class="section"><div class="appUpdateHeading"><h2>Application updates</h2>${btn("checkApp", "Check now", "updates", "link")}</div><div class="box">
+ ${toggle("auto_app", "Check for KPAU updates on launch", "Review what’s new and choose when to install.", "updates")}
  <div id="sourceLine" class="line">${glyph("branch")}<div><label for="sourceKind">Update source</label><small id="sourceHint"></small></div><select id="sourceKind" aria-describedby="sourceHint">${opts(
    [
      ["github", "GitHub Releases"],
@@ -783,6 +788,10 @@ function settings() {
     $("dirty").textContent = draft ? "Unsaved changes" : "";
     const command = (name) =>
       $("main").querySelector('[data-do="' + name + '"]');
+    command("checkApp").disabled = !!draft;
+    command("checkApp").title = draft
+      ? "Save or discard your settings first"
+      : "Check the saved source for KPAU updates";
     command("discard").hidden = !draft;
     command("saveSettings").disabled = !draft;
   }
@@ -1259,6 +1268,47 @@ function historyPage() {
     `<header><h1>Activity</h1><div class="tools">${btn("refresh", "Refresh", "updates")}</div></header>
  <div class="box">${S.history.map((x) => `<div class="line">${ico(x.kind === "error" ? "alert" : x.kind === "check" ? "updates" : "check")}<p class="data">${esc(x.text)}<small>${esc(x.time)}</small></p></div>`).join("") || '<div class="center">Checks, updates and restores will appear here.</div>'}</div>`;
 }
+function showAppUpdate(offer) {
+  hideMenu();
+  dialog.innerHTML = `<div class="appRelease">
+    <div class="releaseHeader">
+      <div class="releaseIcon" aria-hidden="true">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+          <path d="${paths.release}"/>
+          <path fill="currentColor" stroke="none" d="M19 .5C19.6 4.1 20 4.5 23.5 5.2 20 5.8 19.6 6.3 19 9.8 18.4 6.3 18 5.8 14.5 5.2 18 4.5 18.4 4.1 19 .5Z"/>
+        </svg>
+      </div>
+      <div><h2 id="dtitle">What’s new</h2>
+        <div class="releaseVersions" id="releaseVersions">
+          <span>KPAU v${ver(S.build)} installed</span>${ico("arrow", 16)}
+          <strong>v${ver(offer.version)} available</strong>
+        </div>
+      </div>
+    </div>
+    <div class="releaseBody" role="region" aria-label="Release notes">
+      <div class="releaseNotes"></div>
+      <div id="error" class="error" role="alert"></div>
+    </div>
+    <div class="dialogfoot">
+      <div class="releaseHint" id="releaseHint">${ico("info", 17)}
+        <span>KPAU will restart. KeePass and your plugins won’t be affected.</span>
+      </div>
+      <span id="progress" class="muted" role="status"></span><div class="spacer"></div>
+      ${btn("cancel", "Later")}
+      ${btn("appInstall", "Install update", "go", "primary")}
+    </div>
+  </div>`;
+  dialog.querySelector(".releaseNotes").textContent =
+    offer.notes?.trim() ||
+    "A signed KPAU update is ready. This release has no published notes.";
+  const install = dialog.querySelector("[data-do=appInstall]");
+  install.dataset.review = offer.review;
+  dialog.setAttribute("aria-describedby", "releaseVersions releaseHint");
+  dialog.showModal();
+  const body = dialog.querySelector(".releaseBody");
+  if (body.scrollHeight > body.clientHeight) body.tabIndex = 0;
+  dialog.querySelector("[data-do=cancel]").focus({ preventScroll: true });
+}
 function show(title, body, actions) {
   dialog.innerHTML = `<div class="content"><div class="row"><h2 id="dtitle" tabindex="-1">${esc(title)}</h2><div class="spacer"></div>${btn("cancel", "", "x", "tool", "Close")}</div>${body}<div id="error" class="error" role="alert"></div></div><div class="dialogfoot"><span id="progress" class="muted" role="status"></span><div class="spacer"></div>${actions}</div>`;
   if (!dialog.open) dialog.showModal();
@@ -1584,6 +1634,15 @@ function action(id, lookupFile) {
     return;
   }
   switch (id) {
+    case "checkApp":
+      if (!draft) send("appCheck", { manual: true });
+      break;
+    case "appInstall": {
+      const review = dialog.querySelector("[data-do=appInstall]")?.dataset
+        .review;
+      if (dialog.open && !draft && review) send("appInstall", { review });
+      break;
+    }
     case "reloadCatalogue":
       loadDirectory(true);
       break;
@@ -1984,6 +2043,7 @@ function refreshPartial() {
   }
 }
 dialog.addEventListener("close", () => {
+  dialog.removeAttribute("aria-describedby");
   if (newPlugin) {
     newPlugin = null;
     window.ipc.postMessage("discard:install");

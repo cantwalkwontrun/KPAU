@@ -120,7 +120,7 @@ Unsigned updates, including the Fluent Theme builds tested here, still require y
 
 ## Update KPAU itself
 
-App updates are optional and independent of plugin updates. From 0.7.5, new installations default to **GitHub Releases**. Enable **Settings → Update KPAU automatically** and select **Save changes** to check on launch. Existing local and custom sources are preserved. To switch, select **GitHub Releases** under **Update source**.
+App updates are optional and independent of plugin updates. From 0.7.5, new installations default to **GitHub Releases**. Enable **Settings → Check for KPAU updates on launch** and select **Save changes**. You can also choose **Check now** under **Application updates** at any time. Existing local and custom sources are preserved. To switch, select **GitHub Releases** under **Update source**.
 
 Choose **Custom HTTPS** if you host your own folder of signed releases. In 0.7.4, choose **HTTPS folder** and enter the following URL to use the official GitHub feed.
 
@@ -130,7 +130,7 @@ https://github.com/cantwalkwontrun/KPAU/releases/latest/download/
 
 For offline use, choose **Local folder** and place the matching `KPAU.json` and `KPAU.exe` in an `Updates` folder beside the running executable. Keep the main executable named `KPAU.exe`.
 
-KPAU checks the manifest signature, version, executable hash and Windows file version before replacing a writable copy. Use **Quit KPAU** and reopen it to start the new version. The previous build is saved as `KPAU.previous.exe`. If the new version fails to start, preserve both files and restore the previous copy while the app is closed.
+KPAU checks the manifest signature, version, executable hash and Windows file version before replacing a writable copy. When a newer release is available, **What’s new** shows the versions and any signed release notes. **Later** leaves your installation unchanged. **Install update** downloads the reviewed build and restarts KPAU. KeePass stays open. The previous build is saved as `KPAU.previous.exe`. If the new version fails to start, preserve both files and restore the previous copy while the app is closed.
 
 ## Troubleshooting
 

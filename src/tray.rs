@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub const CLASS: &str = "KPAU.Desktop.Window";
 pub enum Event {
     Response(String, Option<usize>, Option<&'static str>),
+    Restart(String),
     Menu(i32, i32),
     Open,
     Check,

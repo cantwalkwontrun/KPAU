@@ -1442,3 +1442,123 @@ main:has(#prefsBody) {
     animation: none !important;
   }
 }
+
+/* KPAU release review */
+.appUpdateHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+dialog:has(.appRelease) {
+  width: min(558px, 94vw);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.appRelease {
+  display: flex;
+  flex-direction: column;
+  max-height: min(90vh, 680px);
+  background:
+    radial-gradient(
+      ellipse at top left,
+      color-mix(in srgb, var(--accent) 12%, transparent),
+      transparent 58%
+    ),
+    var(--layer);
+}
+.releaseHeader {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 26px 28px 20px;
+}
+.releaseIcon {
+  width: 60px;
+  height: 60px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 17px;
+  background: linear-gradient(140deg, #408ef5, #3757ce 65%, #4d42ba);
+  color: white;
+  box-shadow:
+    inset 0 1px 1px #ffffff45,
+    0 4px 12px #224cc424;
+}
+.releaseHeader h2 {
+  font-size: 28px;
+  line-height: 1.18;
+  font-weight: 700;
+  letter-spacing: -0.8px;
+  margin: 0 0 7px;
+}
+.releaseVersions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.releaseVersions strong {
+  color: var(--accent);
+  font-weight: 650;
+}
+.releaseBody {
+  padding: 0 28px 25px;
+  overflow: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+  outline-offset: -3px;
+}
+.releaseNotes {
+  user-select: text;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.appRelease .error:not(:empty) {
+  margin-top: 16px;
+}
+.appRelease .dialogfoot {
+  flex: none;
+  flex-wrap: wrap;
+  padding: 17px 28px 21px;
+  gap: 12px;
+  background: var(--pane);
+}
+.releaseHint {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.releaseHint svg {
+  margin-top: 2px;
+}
+.appRelease button {
+  border-radius: 22px;
+  padding: 8px 19px;
+  min-height: 40px;
+}
+.appRelease #progress:not(:empty) {
+  flex: 1 0 100%;
+  font-size: 13px;
+}
+.appRelease #progress:empty {
+  display: none;
+}
+@media (forced-colors: active) {
+  .releaseIcon {
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}

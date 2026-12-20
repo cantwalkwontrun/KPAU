@@ -3,7 +3,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const [, , operation, secret, directory] = process.argv;
+const [, , operation, secret, directory, notesPath] = process.argv;
 const publicPath = "src/release.pub";
 function dpapi(data, method) {
   const result = execFileSync(
@@ -59,11 +59,31 @@ if (operation === "init" && secret && !fs.existsSync(publicPath)) {
   const signature = crypto.sign(null, message, key).toString("base64");
   if (!crypto.verify(null, message, pub, Buffer.from(signature, "base64")))
     throw Error("Signing failed");
-  fs.writeFileSync(
-    path.join(directory, "KPAU.json"),
-    JSON.stringify({ version, sha256, signature }, null, 2) + "\n",
-  );
+  const manifest = { version, sha256, signature };
+  // Keep the original signature for older clients. Bind optional release notes
+  // to this exact version and executable with a separate signature.
+  if (notesPath) {
+    const notes = fs
+      .readFileSync(notesPath, "utf8")
+      .replace(/\r\n?/g, "\n")
+      .trim();
+    if (!notes) throw Error("Release notes are empty");
+    manifest.notes = notes;
+    manifest.notes_signature = crypto
+      .sign(
+        null,
+        Buffer.from(["KPAU-notes-v1", version, sha256, notes].join("\n")),
+        key,
+      )
+      .toString("base64");
+  }
+  const json = JSON.stringify(manifest, null, 2) + "\n";
+  if (Buffer.byteLength(json) > 4096)
+    throw Error(
+      "Shorten the release notes to keep KPAU.json within 4096 bytes",
+    );
+  fs.writeFileSync(path.join(directory, "KPAU.json"), json);
 } else
   throw Error(
-    "Use init <new key path> once, or sign <existing key path> <directory containing KPAU.exe>",
+    "Use init <new key path> once, or sign <existing key path> <directory containing KPAU.exe> [notes.txt]",
   );

@@ -812,12 +812,16 @@ const data = (f) =>
     );
     assert.equal(
       await p
-        .getByRole("switch", { name: "Update KPAU automatically", exact: true })
+        .getByRole("switch", {
+          name: "Check for KPAU updates on launch",
+          exact: true,
+        })
         .count(),
       1,
     );
     await p.selectOption("#hours", "1");
     await p.locator("#auto_app").check();
+    assert(await p.isDisabled("[data-do=checkApp]"));
     assert.equal(await p.evaluate(() => native), "draft:on");
     await p.evaluate(() => window.trayAction("updates"));
     await p.evaluate(() => {
@@ -1185,7 +1189,89 @@ const data = (f) =>
       receive({ state: { ...S, auto_app: true } });
     });
     assert.equal(await p.evaluate(() => sent.op), "appCheck");
-    await p.evaluate(() => receive({}));
+    const offer = {
+      version: "0.7.8",
+      review: "a".repeat(64),
+      notes:
+        "You can now review KPAU updates before installing them. Choose Later to keep working, or install the update when you’re ready.\n\nTo check again, go to Settings → Application updates → Check now.",
+    };
+    const present = async (appUpdate) =>
+      p.evaluate((appUpdate) => receive({ appUpdate }), appUpdate);
+    const preview = async (theme) => {
+      await p.evaluate((theme) => {
+        S.theme = theme;
+        colors();
+      }, theme);
+      await p
+        .locator("#modal")
+        .screenshot({ path: path.join(output, "whats-new-" + theme + ".png") });
+    };
+    await present(offer);
+    assert.equal(await p.innerText("#dtitle"), "What’s new");
+    assert(
+      (await p.innerText("#releaseVersions")).includes("v0.7.7 installed"),
+    );
+    assert(
+      (await p.innerText("#releaseVersions")).includes("v0.7.8 available"),
+    );
+    assert.equal(
+      await p.evaluate(() => document.activeElement.innerText),
+      "Later",
+    );
+    await preview("dark");
+    await preview("light");
+    await click("cancel");
+    assert(!(await p.isVisible("#modal")));
+    assert.deepEqual(await p.evaluate(() => sent), { op: "appCheck" });
+    await click("settings");
+    await click("checkApp");
+    assert.deepEqual(await p.evaluate(() => sent), {
+      op: "appCheck",
+      manual: true,
+    });
+    await present({
+      ...offer,
+      notes:
+        "<img src=x onerror=alert(1)>\n" +
+        "Very long release notes. ".repeat(90),
+    });
+    assert.equal(await p.locator(".releaseNotes img").count(), 0);
+    await p.setViewportSize({ width: 810, height: 560 });
+    assert(
+      await p.evaluate(() => {
+        const area = document.querySelector(".releaseBody");
+        return (
+          area.scrollHeight > area.clientHeight &&
+          $("modal").scrollWidth === $("modal").clientWidth &&
+          document.querySelector("[data-do=appInstall]").getBoundingClientRect()
+            .bottom < innerHeight
+        );
+      }),
+    );
+    await p.keyboard.press("Escape");
+    assert(!(await p.isVisible("#modal")));
+    await click("checkApp");
+    await present({ ...offer, notes: "" });
+    assert((await p.innerText(".releaseNotes")).includes("no published notes"));
+    await click("appInstall");
+    assert.deepEqual(await p.evaluate(() => sent), {
+      op: "appInstall",
+      review: offer.review,
+    });
+    await p.keyboard.press("Escape");
+    assert(await p.isVisible("#modal"));
+    assert(await p.isDisabled("[data-do=appInstall]"));
+    await p.evaluate(() =>
+      receive({ error: "The release changed. Check again." }),
+    );
+    assert((await p.innerText("#error")).includes("release changed"));
+    await click("cancel");
+    await click("checkApp");
+    await p.evaluate(() =>
+      receive({ message: "No newer KPAU release found." }),
+    );
+    assert(!(await p.isVisible("#modal")));
+    await click("plugins");
     state.theme = "light";
     state.root = "C:\\KeePass\\" + "Long folder ".repeat(16);
     state.hours = 24;
