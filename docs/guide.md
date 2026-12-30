@@ -2,7 +2,7 @@
 
 [Download KPAU](https://github.com/cantwalkwontrun/KPAU/releases/latest) · [Quick start](../README.md#quick-start)
 
-Version 0.7.8 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
+Version 0.7.9 for 64-bit Windows 10 and 11. The desktop application installs and manages KeePass 2 plugins. The optional Windows service checks Fluent Theme while the app is closed. The executable has no Windows Authenticode signature. KPAU checks its own release manifest separately. It uses Microsoft Edge WebView2 for the interface and the Microsoft Visual C++ x64 runtime. No Rust or Node installation is needed to run it.
 
 ## Moving from KAU
 

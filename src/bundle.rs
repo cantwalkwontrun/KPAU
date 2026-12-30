@@ -246,6 +246,13 @@ fn existing(root: &Path, tag: &str) -> Result<Files> {
     );
     Ok(files)
 }
+// Clean up the empty container on failure, but never auto-delete a moved folder.
+fn set_aside(source: &Path, parent: &Path, prefix: &str) -> Result<PathBuf> {
+    let container = tempfile::Builder::new().prefix(prefix).tempdir_in(parent)?;
+    fs::rename(source, container.path().join(FOLDER))?;
+    Ok(container.keep().join(FOLDER))
+}
+
 impl Transaction {
     fn check(&self) -> Result<()> {
         ensure!(
@@ -305,13 +312,10 @@ impl Transaction {
                 valid_hash(&self.previous) && fingerprint(&snapshot(&backup)?) == self.previous,
                 "Backup changed"
             );
-            let retired = tempfile::Builder::new()
-                .prefix("kpau-old-")
-                .tempdir_in(&parent)?
-                .keep();
-            let old = retired.join(FOLDER);
-            fs::rename(&backup, &old).context("Cannot rotate previous backup")?;
-            Some(old)
+            Some(
+                set_aside(&backup, &parent, "kpau-old-")
+                    .context("Cannot rotate previous backup")?,
+            )
         } else {
             None
         };
@@ -327,11 +331,7 @@ impl Transaction {
                 fs::rename(staged, &live).context("Could not activate the new plugin folder")?;
                 if !snapshot(&live).is_ok_and(|f| fingerprint(&f) == self.after) {
                     // Keep unexpected files out of the temporary directory's automatic cleanup.
-                    let failed = tempfile::Builder::new()
-                        .prefix("kpau-failed-")
-                        .tempdir_in(&parent)?
-                        .keep();
-                    fs::rename(&live, failed.join(FOLDER))?;
+                    set_aside(&live, &parent, "kpau-failed-")?;
                     bail!("Post-install verification failed");
                 }
                 Ok(())
@@ -592,6 +592,20 @@ mod tests {
         assert!(snapshot(d.path()).is_err());
         Ok(())
     }
+    #[test]
+    fn set_aside_only_keeps_successful_moves() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let parent = root.path();
+        let source = parent.join("plugin");
+        assert!(set_aside(&source, parent, "kpau-old-").is_err());
+        assert!(fs::read_dir(parent)?.next().is_none());
+        fs::create_dir(&source)?;
+        stage(&source, &contents(3))?;
+        let saved = set_aside(&source, parent, "kpau-failed-")?;
+        assert_eq!(snapshot(&saved)?, contents(3));
+        Ok(())
+    }
+
     #[test]
     fn failed_activation_restores_live_folder_and_previous_backup() -> Result<()> {
         let d = tempfile::tempdir()?;

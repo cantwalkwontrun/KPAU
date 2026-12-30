@@ -1,0 +1,11 @@
+components.js
+bridge.js
+app.js
+plugins.js
+settings.js
+discover.js
+installation.js
+dialogs.js
+updates.js
+actions.js
+events.js

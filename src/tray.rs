@@ -1,7 +1,7 @@
 //! Only the interactive desktop instance owns the notification icon.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell},
     fs::{File, TryLockError},
     path::Path,
     rc::Rc,
@@ -85,6 +85,7 @@ fn tooltip(n: Option<usize>) -> String {
 pub struct Tray {
     icon: TrayIcon,
     tip: String,
+    tip_pending: Cell<bool>,
     theme: &'static str,
     count: usize,
 }
@@ -120,6 +121,7 @@ impl Tray {
         Ok(Self {
             icon,
             tip,
+            tip_pending: Cell::new(false),
             theme: "system",
             count: 0,
         })
@@ -134,16 +136,23 @@ impl Tray {
         let Some(n) = count else {
             return;
         };
-        self.count = n;
-        let tip = tooltip(Some(n));
-        if tip != self.tip {
-            self.tip = tip;
-            let _ = self.icon.set_tooltip(Some(&self.tip));
+        if n != self.count {
+            self.count = n;
+            self.tip = tooltip(Some(n));
+        } else if !self.tip_pending.get() {
+            return;
         }
+        self.sync_tooltip();
+    }
+    fn sync_tooltip(&self) -> bool {
+        // Retry a rejected shell notification even if the next count is unchanged.
+        let delivered = self.icon.set_tooltip(Some(&self.tip)).is_ok();
+        self.tip_pending.set(!delivered);
+        delivered
     }
     pub fn hide(&self, window: &Window) -> bool {
         // Never hide the only window if Explorer cannot reach the icon.
-        if self.icon.set_tooltip(Some(&self.tip)).is_err() {
+        if !self.sync_tooltip() {
             return false;
         }
         window.set_visible(false);

@@ -1,3 +1,7 @@
+mod app_updates;
+mod plugin_actions;
+mod settings;
+mod tracking;
 use crate::{source::*, windows::*};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -385,10 +389,11 @@ impl State {
                 continue;
             };
             let Ok(data) = read(&p) else { continue };
-            let r = remaining.remove(&file.to_ascii_lowercase());
+            let key = file.to_ascii_lowercase();
+            let r = remaining.remove(&key);
             let local = hash(&data);
             let changed = r.is_some_and(|r| r.local != local);
-            let dll = file.to_ascii_lowercase().ends_with(".dll");
+            let dll = key.ends_with(".dll");
 
             let current = if let Some(rule) = r.filter(|_| !changed) {
                 rule.installed.clone()
@@ -403,7 +408,7 @@ impl State {
         for r in remaining.into_values() {
             items.push(json!({"file":r.file,"rule":r,"missing":true,"pending":false,"hint":suggestion(&r.file),"website":website(&r.file,Some(r))}));
         }
-        items.sort_by_key(|item| {
+        items.sort_by_cached_key(|item| {
             (
                 !item["file"]
                     .as_str()
@@ -523,7 +528,7 @@ impl State {
             .append(self.preferences().as_object_mut().unwrap());
         v
     }
-    fn check(&mut self, dir: &Path, source: &str) -> Result<String> {
+    fn check(&mut self, dir: &Path, source: &str, service: bool) -> Result<String> {
         let mut alerts = 0;
         let mut checked = 0;
         let mut installed = 0;
@@ -554,7 +559,7 @@ impl State {
                 }
             }
         }
-        let service = source == "foreground" && self.use_service();
+
         for i in 0..self.rules.len() {
             if self.rules[i].mode == "off"
                 || (service && self.rules[i].file.eq_ignore_ascii_case(DLL))
@@ -627,137 +632,35 @@ impl State {
         }
         Ok(msg)
     }
-    fn command(&mut self, dir: &Path, q: &Value) -> Result<Value> {
+
+    fn foreground_due(&self, service: bool) -> bool {
+        self.hours > 0
+            && self.time_to_check() == 0
+            && self
+                .rules
+                .iter()
+                .any(|r| r.mode != "off" && (!service || !r.file.eq_ignore_ascii_case(DLL)))
+    }
+    fn command(&mut self, dir: &Path, q: &Value, service: bool) -> Result<Value> {
         let op = q["op"].as_str().context("Missing operation")?;
         let file = q["file"].as_str().unwrap_or_default();
         let mut msg = String::new();
         match op {
             "init" | "refresh" => return Ok(json!({})),
-            "appCheck" => {
-                let manual = q["manual"] == true;
-                if !self.auto_app && !manual {
-                    return Ok(json!({}));
-                }
-                match crate::self_update::check(&self.app_feed) {
-                    Ok(Some(offer)) => return Ok(json!({"appUpdate":offer})),
-                    Ok(None) if manual => {
-                        return Ok(json!({"message":"No newer KPAU release found."}));
-                    }
-                    Ok(None) => return Ok(json!({})),
-                    Err(e) => {
-                        msg = format!("KPAU update check failed • {e:#}");
-                        self.log(&msg, "error");
-                    }
-                }
-            }
-            "appInstall" => {
-                let review = q["review"]
-                    .as_str()
-                    .context("Review the KPAU update first.")?;
-                match crate::self_update::install(&self.app_feed, review) {
-                    Ok((version, digest)) => {
-                        self.log(&format!("Installed KPAU {version}"), "success");
-                        // The verified binary is already on disk. A history write
-                        // failure must not make the UI offer to install it again.
-                        let _ = self.save(dir);
-                        return Ok(json!({"restart":digest}));
-                    }
-                    Err(e) => {
-                        let message = format!("KPAU update failed • {e:#}");
-                        self.log(&message, "error");
-                        self.save(dir)?;
-                        return Ok(json!({"error":message,"history":self.history}));
-                    }
-                }
-            }
+
+            "appCheck" => return self.app_check(dir, q),
+            "appInstall" => return self.app_install(dir, q),
             "probe" => {
                 let owner = repo(q["repo"].as_str().unwrap_or(""))?;
                 return Ok(json!({"assets":releases(&owner,q["beta"]==true)?,"owner":owner}));
             }
+
             "choose" => {
-                let Some(mut d) = rfd::FileDialog::new()
-                    .set_title("Choose the folder containing KeePass.exe")
-                    .pick_folder()
-                else {
+                if !self.choose_root(q)? {
                     return Ok(json!({}));
-                };
-                if d.file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("Plugins"))
-                {
-                    d.pop();
-                }
-                check_root(&d)?;
-                if d != self.root {
-                    ensure!(
-                        self.rules.is_empty() || q["confirmed"] == self.rules.len(),
-                        "Confirm changing installation before clearing sources."
-                    );
-                    self.rules.clear();
-                    self.favicon = Default::default();
-                    self.favicon_backup.clear();
-                    self.checked.clear();
-                    self.last_check_epoch = 0;
-                    self.last_report = 0;
-                    self.last_fluent_check = 0;
-                    self.root = d;
-                    self.log("Selected a KeePass installation", "check");
                 }
             }
-            "rule" => {
-                let path = target(&self.root, file)?;
-                let local = hash(&read(&path)?);
-                ensure!(q["local"] == local, "Plugin changed. Refresh the list.");
-                let mut r = Rule {
-                    file: file.into(),
-                    local,
-                    feed: serde_json::from_value(q["feed"].clone())?,
-                    installed: q["current"].as_str().unwrap_or("").trim().into(),
-                    mode: q["mode"].as_str().unwrap_or("ask").into(),
-                    ..Default::default()
-                };
-                ensure!(r.installed.len() < 100, "Version too long");
-                let found = file_version(&path);
-                if file.to_ascii_lowercase().ends_with(".dll") && !found.is_empty() {
-                    r.installed = found;
-                }
-                let reducing = self
-                    .rules
-                    .iter()
-                    .find(|a| a.file.eq_ignore_ascii_case(file))
-                    .filter(|old| {
-                        old.mode == "auto"
-                            && r.mode == "ask"
-                            && old.local == r.local
-                            && old.feed == r.feed
-                            && old.installed == r.installed
-                    });
-                if let Some(old) = reducing {
-                    r = old.clone();
-                    r.mode = "ask".into();
-                } else if r.mode != "off" {
-                    r.refresh(&self.root)?;
-                } else {
-                    r.validate()?;
-                }
-                if let Some(old) = self
-                    .rules
-                    .iter_mut()
-                    .find(|a| a.file.eq_ignore_ascii_case(file))
-                {
-                    if r.local == old.local {
-                        r.previous = old.previous.clone();
-                        r.backup_hash = old.backup_hash.clone()
-                    }
-                    *old = r;
-                } else {
-                    self.rules.push(r)
-                }
-                if file.eq_ignore_ascii_case(DLL) {
-                    self.last_fluent_check = epoch();
-                }
-                msg = format!("Saved update preferences for {file}");
-                self.log(&msg, "success");
-            }
+            "rule" => msg = self.save_rule(file, q)?,
             "prepareBundle" | "installBundle" | "exitForBundle" => {
                 return crate::bundle::command(self, dir, q);
             }
@@ -771,228 +674,25 @@ impl State {
                 msg = result["message"].as_str().unwrap_or_default().to_owned();
                 self.log(&msg, "success");
             }
-            "removePlugin" => {
-                ensure!(
-                    q["confirmed"] == true && q["root"] == json!(self.root),
-                    "Confirm removal for the current installation first."
-                );
-                let before = q["local"].as_str().context("Missing plugin hash")?;
-                let path = target(&self.root, file)?;
-                let rule = self
-                    .rules
-                    .iter()
-                    .find(|r| r.file.eq_ignore_ascii_case(file) && r.local == before);
-                let record = crate::recovery::Removed {
-                    root: self.root.clone(),
-                    file: file.into(),
-                    stamp: epoch(),
-                    digest: before.into(),
-                    verified: file.to_ascii_lowercase().ends_with(".dll")
-                        && signature(&path) == "Verified",
-                    version: rule
-                        .map(|r| r.installed.clone())
-                        .unwrap_or_else(|| file_version(&path)),
-                    feed: rule.map(|r| r.feed.clone()),
-                };
-                let saved = remove_plugin(&self.root, file, before, record.stamp, &self.theme)?;
-                self.removed.push(record);
-                self.rules.retain(|r| !r.file.eq_ignore_ascii_case(file));
-                msg = format!("Removed {file}. You can restore it from Removed.");
-                self.log(
-                    &format!("Removed {file}. Recovery file • {}", saved.display()),
-                    "success",
-                );
-                if !cfg!(test)
-                    && file.eq_ignore_ascii_case(DLL)
-                    && crate::background::interval().is_some_and(|h| h > 0)
-                    && let Err(e) = crate::background::configure(0)
-                {
-                    msg = format!("Removed {file}. Could not pause background checks • {e}");
-                    self.log(&msg, "error");
-                }
-                self.save(dir).with_context(|| {
-                    format!(
-                        "Plugin moved to {}. Could not save tracking changes. Rescan the folder.",
-                        saved.display()
-                    )
-                })?;
-                return Ok(json!({"message":msg}));
-            }
+
+            "removePlugin" => return self.remove_plugin(dir, file, q),
             "remove" => {
                 self.rules.retain(|a| !a.file.eq_ignore_ascii_case(file));
                 msg = format!("Stopped tracking {file}. Files kept.");
                 self.log(&msg, "check");
             }
-            "check" | "scheduled" => msg = self.check(dir, op)?,
-            "foreground" => {
-                // The local timer has no install capability, even for automatic rules.
-                if self.hours == 0
-                    || (self.use_service()
-                        && !self
-                            .rules
-                            .iter()
-                            .any(|r| r.mode != "off" && !r.file.eq_ignore_ascii_case(DLL)))
-                    || self.time_to_check() > 0
-                    || !self.rules.iter().any(|r| r.mode != "off")
-                {
-                    return Ok(json!({}));
-                }
-                msg = self.check(dir, op)?;
-            }
+
+            "foreground" if !self.foreground_due(service) => return Ok(json!({})),
+            "check" | "scheduled" | "foreground" => msg = self.check(dir, op, service)?,
             "prepareUpdate" | "closeKeePass" | "update" | "restore" => {
-                let r = self
-                    .rules
-                    .iter_mut()
-                    .find(|a| a.file.eq_ignore_ascii_case(file))
-                    .context("Unknown plugin")?;
-                ensure!(
-                    q["local"] == r.local,
-                    "The installed version changed. Refresh KPAU."
-                );
-                if op != "restore" {
-                    ensure!(
-                        r.latest.as_ref().is_some_and(|a| a.digest == q["digest"]),
-                        "Release changed. Check again."
-                    );
-                    if op != "update" || running()? {
-                        r.validate()?;
-                        ensure!(
-                            r.mode != "off" && r.pending() && r.error.is_empty(),
-                            "This update is no longer available. Check again."
-                        );
-                        ensure!(
-                            hash(&read(&target(&self.root, file)?)?) == r.local,
-                            "The plugin changed. Refresh KPAU before updating."
-                        );
-                        let open = running()?;
-                        if op == "closeKeePass" {
-                            ensure!(q["confirmed"] == true, "Confirm closing KeePass first.");
-                            let sent = open && request_exit(&self.root).is_ok();
-                            return Ok(json!({"running":open,"requested":sent}));
-                        }
-                        if op == "prepareUpdate" || open {
-                            return Ok(
-                                json!({"running":open,"canAsk":open && supports_exit(&self.root),"needsClose":open}),
-                            );
-                        }
-                    }
-                }
-                msg = r.install(&self.root, op == "restore", true, &self.theme)?;
-                self.log(&msg, "success");
+                return self.update_plugin(dir, op, file, q);
             }
-            "settings" => {
-                let h = u32::try_from(q["hours"].as_u64().context("Choose a schedule")?)?;
-                ensure!([0, 1, 6, 12, 24].contains(&h), "Unsupported schedule");
-                let old_hours = self.hours;
-                let previous = (self.hours, self.auto_plugins, self.auto_app);
-                // Commit permission reductions before any fallible scheduler or feed changes.
-                // Background checks must stop even if validation of another preference fails.
-                if !cfg!(test)
-                    && (h == 0 || q["background"] == false)
-                    && crate::background::interval().is_some_and(|v| v != 0)
-                {
-                    crate::background::configure(0).context("Could not pause background checks")?;
-                }
-                if h == 0 {
-                    self.hours = 0;
-                }
-                if q["auto_plugins"] != true || h == 0 {
-                    self.auto_plugins = false;
-                }
-                if q["auto_app"] != true {
-                    self.auto_app = false;
-                }
-                if previous != (self.hours, self.auto_plugins, self.auto_app) {
-                    self.save(dir)?;
-                }
-                let feed = q["app_feed"].as_str().unwrap_or(&self.app_feed).trim();
-                if q["auto_app"] == true {
-                    crate::self_update::validate(feed)?;
-                }
-                if old_hours != h && crate::scheduler::status(old_hours) == "ready" {
-                    if h == 0 {
-                        if let Err(e) = change_existing_schedule(old_hours, 0) {
-                            msg = format!(
-                                "Checks are off. Windows could not remove the existing task. {e}"
-                            );
-                        }
-                    } else {
-                        change_existing_schedule(old_hours, h)?;
-                    }
-                }
-                self.app_feed = feed.to_owned();
-                self.auto_plugins = h > 0 && q["auto_plugins"] == true;
-                self.auto_app = q["auto_app"] == true;
-                self.notify = q["notify"] == true;
-                self.hours = h;
-                self.theme = match q["theme"].as_str() {
-                    Some("light") => "light",
-                    Some("dark") => "dark",
-                    _ => "system",
-                }
-                .into();
-                if msg.is_empty() {
-                    msg = "Preferences saved".into();
-                }
-            }
-            "export" => {
-                let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("KPAU-sources.json")
-                    .add_filter("JSON", &["json"])
-                    .save_file()
-                else {
-                    return Ok(json!({}));
-                };
-                ensure!(
-                    path.extension()
-                        .is_some_and(|v| v.eq_ignore_ascii_case("json"))
-                        && path != dir.join("state.json"),
-                    "Choose another JSON filename"
-                );
-                let list: Vec<_> = self
-                    .rules
-                    .iter()
-                    .map(|r| json!({"file":r.file,"feed":r.feed}))
-                    .collect();
-                save(&path, &serde_json::to_vec_pretty(&list)?)?;
-                msg = "Exported plugin sources".into();
-            }
-            "import" => {
-                let Some(path) = rfd::FileDialog::new()
-                    .add_filter("JSON", &["json"])
-                    .pick_file()
-                else {
-                    return Ok(json!({}));
-                };
-                let rules: Vec<Rule> = serde_json::from_slice(&read(&path)?)?;
-                ensure!(rules.len() <= 100, "Too many entries");
-                let mut n = 0;
-                for mut r in rules {
-                    if self
-                        .rules
-                        .iter()
-                        .any(|a| a.file.eq_ignore_ascii_case(&r.file))
-                    {
-                        continue;
-                    }
-                    let Ok(p) = target(&self.root, &r.file) else {
-                        continue;
-                    };
-                    r.mode = "off".into();
-                    r.validate()?;
-                    self.rules.push(Rule {
-                        file: r.file,
-                        feed: r.feed,
-                        mode: r.mode,
-                        local: hash(&read(&p)?),
-                        installed: file_version(&p),
-                        ..Default::default()
-                    });
-                    n += 1;
-                }
-                msg = format!("Imported {n} matching sources. Review each to enable it.");
-                self.log(&msg, "check");
-            }
+            "settings" => msg = self.apply_settings(dir, q, settings::pause_service)?,
+            "export" => return self.export_sources(dir),
+            "import" => match self.import_sources()? {
+                Some(message) => msg = message,
+                None => return Ok(json!({})),
+            },
             _ => bail!("Unknown command"),
         }
         if !cfg!(test)
@@ -1079,9 +779,11 @@ pub(crate) fn dispatch_with_status(
         open_plugins(&state.root)?;
         return Ok(json!({}));
     }
+
+    let service =
+        matches!(q["op"].as_str(), Some("init" | "refresh" | "foreground")) && state.use_service();
     if !cfg!(test)
-        && matches!(q["op"].as_str(), Some("init" | "refresh" | "foreground"))
-        && state.use_service()
+        && service
         && let Some(result) = crate::background::Report::load()
         && state.import_report(result).unwrap_or(false)
     {
@@ -1090,13 +792,9 @@ pub(crate) fn dispatch_with_status(
     // A service poll with no new report should not reread each DLL or disturb focus.
     if q["op"] == "foreground"
         && q["service"] == "running"
-        && state.use_service()
+        && service
         && q["last_report"] == state.last_report
-        && (state.time_to_check() > 0
-            || !state
-                .rules
-                .iter()
-                .any(|r| r.mode != "off" && !r.file.eq_ignore_ascii_case(DLL)))
+        && !state.foreground_due(service)
     {
         return Ok(json!({"unchanged":true}));
     }
@@ -1109,7 +807,7 @@ pub(crate) fn dispatch_with_status(
     if q["op"] == "foreground" && status(state.hours) != "missing" {
         return Ok(json!({"state":state.view()}));
     }
-    let mut ans = match state.command(dir, q) {
+    let mut ans = match state.command(dir, q, service) {
         Ok(v) => v,
         Err(e) => {
             let msg = format!("{e:#}");
@@ -1165,4 +863,31 @@ fn notify(message: &str) -> Result<()> {
     ToastNotificationManager::CreateToastNotifierWithId(&id)?
         .Show(&ToastNotification::CreateToastNotification(&xml)?)?;
     Ok(())
+}
+
+#[test]
+fn service_poll_only_checks_due_non_fluent_rules() {
+    let mut state = State {
+        hours: 1,
+        rules: vec![Rule {
+            file: DLL.into(),
+            mode: "ask".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(!state.foreground_due(true));
+    assert!(state.foreground_due(false));
+    state.rules.push(Rule {
+        file: "Other.dll".into(),
+        mode: "off".into(),
+        ..Default::default()
+    });
+    assert!(!state.foreground_due(true));
+    state.rules[1].mode = "ask".into();
+    assert!(state.foreground_due(true));
+    state.last_check_epoch = epoch();
+    assert!(!state.foreground_due(true));
+    state.hours = 0;
+    assert!(!state.foreground_due(false));
 }

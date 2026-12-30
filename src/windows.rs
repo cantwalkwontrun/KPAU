@@ -105,16 +105,17 @@ fn programs() -> impl Iterator<Item = PathBuf> {
             let mut raw = ptr::null_mut();
             // Ask Windows for machine paths even if the caller modified the environment.
             unsafe {
-                if SHGetKnownFolderPath(&id, 0, ptr::null_mut(), &mut raw) < 0 || raw.is_null() {
-                    return None;
-                }
-                let mut len = 0;
-                while *raw.add(len) != 0 {
-                    len += 1
-                }
-                let path = std::ffi::OsString::from_wide(std::slice::from_raw_parts(raw, len));
+                let result = SHGetKnownFolderPath(&id, 0, ptr::null_mut(), &mut raw);
+                let path = (result >= 0 && !raw.is_null()).then(|| {
+                    let mut len = 0;
+                    while *raw.add(len) != 0 {
+                        len += 1
+                    }
+                    std::ffi::OsString::from_wide(std::slice::from_raw_parts(raw, len))
+                });
+                // Windows can return an allocation even on failure. Null is safe to free.
                 windows_sys::Win32::System::Com::CoTaskMemFree(raw.cast());
-                Some(PathBuf::from(path))
+                path.map(PathBuf::from)
             }
         })
 }
@@ -190,6 +191,28 @@ pub fn read(p: &Path) -> Result<Vec<u8>> {
     ensure!(m.is_file() && m.len() <= MAX as u64, "Invalid file");
     Ok(fs::read(p)?)
 }
+fn is_keepass_exe(name: &[u16]) -> bool {
+    const EXE: &[u8] = b"keepass.exe";
+    name.get(EXE.len()) == Some(&0)
+        && name.iter().zip(EXE).all(|(&unit, expected)| {
+            u8::try_from(unit).is_ok_and(|byte| byte.eq_ignore_ascii_case(expected))
+        })
+}
+#[test]
+fn matches_only_complete_keepass_process_names() {
+    assert!(is_keepass_exe(&wide("KeePass.exe")));
+    assert!(is_keepass_exe(&wide("KEEPASS.EXE\0unused")));
+    for other in [
+        "",
+        "KeePass",
+        "KeePass.exe.bak",
+        "KeePassX.exe",
+        "ūeePass.exe",
+    ] {
+        assert!(!is_keepass_exe(&wide(other)));
+    }
+    assert!(!is_keepass_exe(&wide("keepass.exe")[..11]));
+}
 #[cfg(test)]
 pub fn running() -> Result<bool> {
     Ok(false)
@@ -210,12 +233,7 @@ pub fn running() -> Result<bool> {
         let mut ok = Process32FirstW(snap, &mut item);
         let mut found = false;
         while ok != 0 {
-            let n = item
-                .szExeFile
-                .iter()
-                .position(|&i| i == 0)
-                .unwrap_or(item.szExeFile.len());
-            if String::from_utf16_lossy(&item.szExeFile[..n]).eq_ignore_ascii_case("keepass.exe") {
+            if is_keepass_exe(&item.szExeFile) {
                 found = true;
                 break;
             }
@@ -492,6 +510,7 @@ impl Swap {
 }
 pub(crate) fn elevate(option: &str, request: &impl Serialize, theme: &str) -> Result<()> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     let params = wide(format!(
         "{option} {} {}",
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(request)?),
@@ -510,14 +529,29 @@ pub(crate) fn elevate(option: &str, request: &impl Serialize, theme: &str) -> Re
     };
     // Only this explicitly requested transaction is elevated. No persistent privileged job.
     unsafe {
+        if ShellExecuteExW(&mut se) == 0 {
+            let error = std::io::Error::last_os_error();
+            ensure!(
+                error.raw_os_error() != Some(ERROR_CANCELLED as i32),
+                "Windows approval cancelled"
+            );
+            return Err(error).context("Could not launch the protected operation");
+        }
         ensure!(
-            ShellExecuteExW(&mut se) != 0 && !se.hProcess.is_null(),
-            "Windows approval cancelled"
+            !se.hProcess.is_null(),
+            "Windows did not return a process handle"
         );
-        WaitForSingleObject(se.hProcess, INFINITE);
-        let mut code = 1;
-        GetExitCodeProcess(se.hProcess, &mut code);
-        CloseHandle(se.hProcess);
+        // SEE_MASK_NOCLOSEPROCESS transfers ownership of the process handle to us.
+        let process = OwnedHandle::from_raw_handle(se.hProcess);
+        if WaitForSingleObject(process.as_raw_handle(), INFINITE) != WAIT_OBJECT_0 {
+            return Err(std::io::Error::last_os_error())
+                .context("Could not wait for the protected operation");
+        }
+        let mut code = 0;
+        if GetExitCodeProcess(process.as_raw_handle(), &mut code) == 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("Could not read the protected operation result");
+        }
         ensure!(code != 2, "Cancelled. No changes were made.");
         ensure!(code == 0, "The protected operation failed");
     }

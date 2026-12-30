@@ -27,17 +27,22 @@ const data = (f) =>
     });
     await p.route("**/*", (r) => r.abort());
     await p.evaluate(() => {
+      window.requestOps = [];
       window.ipc = {
         postMessage: (q) => {
-          if (q.startsWith("{")) window.sent = JSON.parse(q);
-          else window.native = q;
+          if (q.startsWith("{")) {
+            window.sent = JSON.parse(q);
+            window.requestOps.push(window.sent.op);
+          } else window.native = q;
         },
       };
     });
     await p.setContent(
       data("app.html")
         .replace("/*STYLE*/", () => data("style.css"))
-        .replace("/*SCRIPT*/", () => data("app.js"))
+        .replace("/*SCRIPT*/", () =>
+          data("scripts.txt").trim().split(/\s+/).map(data).join("\n"),
+        )
         .replace("<!--LOGO-->", () => data("logo.svg")),
     );
     const items = [
@@ -82,7 +87,7 @@ const data = (f) =>
       items,
       theme: "light",
       kp: "2.62",
-      build: "0.7.7",
+      build: "0.7.8",
       task: "ready",
       writable: true,
       due_in: 3600,
@@ -787,8 +792,22 @@ const data = (f) =>
     );
     assert.equal(await p.inputValue("#asset"), "test-{version}.plgx");
     await click("cancel");
-    await p.evaluate(() => window.trayAction("check"));
+    // Rebuilding the view must not accumulate handlers or issue duplicate checks.
+    for (let visit = 0; visit < 3; visit++) {
+      await click("history");
+      await click("updates");
+      await click("plugins");
+      assert.equal(await p.innerText("main h1"), "Plugins");
+    }
+    await p.evaluate(() => {
+      window.requestOps.length = 0;
+      window.trayAction("check");
+      window.trayAction("check");
+    });
     assert.equal(await p.innerText("main h1"), "Updates");
+    // Keep the response pending over another browser turn.
+    await p.evaluate(() => window.trayAction("check"));
+    assert.deepEqual(await p.evaluate(() => window.requestOps), ["check"]);
     assert.deepEqual(await p.evaluate(() => sent), { op: "check" });
     await p.evaluate(() => window.trayAction("settings"));
     assert.equal(await p.innerText("main h1"), "Updates");
@@ -1036,6 +1055,7 @@ const data = (f) =>
     assert((await p.innerText("#sched")).includes("Checks only"));
     await p.evaluate(() => {
       clearTimeout(checkTimer);
+      if (draft) throw Error("Unexpected draft " + JSON.stringify(draft));
       checkWhileOpen();
     });
     assert.equal(await p.evaluate(() => sent.op), "foreground");
@@ -1190,7 +1210,7 @@ const data = (f) =>
     });
     assert.equal(await p.evaluate(() => sent.op), "appCheck");
     const offer = {
-      version: "0.7.8",
+      version: "0.7.9",
       review: "a".repeat(64),
       notes:
         "You can now review KPAU updates before installing them. Choose Later to keep working, or install the update when you’re ready.\n\nTo check again, go to Settings → Application updates → Check now.",
@@ -1209,10 +1229,10 @@ const data = (f) =>
     await present(offer);
     assert.equal(await p.innerText("#dtitle"), "What’s new");
     assert(
-      (await p.innerText("#releaseVersions")).includes("v0.7.7 installed"),
+      (await p.innerText("#releaseVersions")).includes("v0.7.8 installed"),
     );
     assert(
-      (await p.innerText("#releaseVersions")).includes("v0.7.8 available"),
+      (await p.innerText("#releaseVersions")).includes("v0.7.9 available"),
     );
     assert.equal(
       await p.evaluate(() => document.activeElement.innerText),
@@ -1309,6 +1329,35 @@ const data = (f) =>
       );
       assert.equal(await p.inputValue("#theme"), "system");
     }
+    // A quiet service poll may finish while the user is editing Settings.
+    await p.evaluate(() => {
+      S.service = "running";
+      S.background = false;
+      render();
+      send("foreground");
+    });
+    await p.selectOption("#hours", "0");
+    await p.evaluate(() => receive({ state: { ...S, hours: 12 } }));
+    assert.equal(await p.inputValue("#hours"), "0");
+    await click("saveSettings");
+    assert.equal(await p.evaluate(() => sent.op), "settings");
+    await p.evaluate(() => {
+      receive({ preferences: { ...sent, hours: 0 } });
+      checkWhileOpen();
+    });
+    assert.equal(await p.evaluate(() => sent.op), "refresh");
+    await p.evaluate(() => receive({ state: S }));
+    // A synchronous failure in the native bridge must release the busy state.
+    assert(await p.evaluate(() => {
+      const original = ipc.postMessage;
+      try {
+        ipc.postMessage = () => { throw Error("bridge unavailable"); };
+        send("refresh");
+        return !working && !$("main").inert && $("toast").classList.contains("problem");
+      } finally {
+        ipc.postMessage = original;
+      }
+    }));
     if (issues.length) throw Error(issues.join(", "));
     console.log("PASS");
   } finally {

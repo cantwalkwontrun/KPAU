@@ -92,6 +92,11 @@ fn assembly_version(data: &[u8]) -> Option<String> {
 
 pub fn plgx_version(data: &[u8]) -> Option<String> {
     payload(data, "Plugin.plgx").ok()?;
+    validated_plgx_version(data)
+}
+
+// Both entry points validate the PLGX header and size with payload first.
+fn validated_plgx_version(data: &[u8]) -> Option<String> {
     let mut input = data.get(12..)?;
     let mut found = None;
     for _ in 0..4096 {
@@ -136,7 +141,7 @@ fn bundled(file: &str, folder: &str, path: &Path, check: &FaviconCheck) -> Optio
     let current = if dll {
         file_version(path)
     } else {
-        plgx_version(&data).unwrap_or_default()
+        validated_plgx_version(&data).unwrap_or_default()
     };
     let mut row = json!({"file":file,"folder":folder,"current":current,"pending":false});
     if file.eq_ignore_ascii_case("FaviconExtractor.dll") {
@@ -253,6 +258,10 @@ mod tests {
         fs::write(root.join("KeePass.exe"), b"test")?;
         let bytes = package(r#"[assembly: AssemblyVersion("1.3.2.0")]"#);
         fs::write(dir.join("Sample.plgx"), &bytes)?;
+        let mut invalid = bytes.clone();
+        invalid[0] ^= 1;
+        assert!(plgx_version(&invalid).is_none());
+        fs::write(dir.join("Invalid.plgx"), invalid)?;
         fs::write(dir.join("Library.dll"), b"dependency")?;
         let rows = subfolder(&dir, &Default::default(), &mut vec![]);
         assert_eq!(rows.len(), 1);

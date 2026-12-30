@@ -36,8 +36,12 @@ pub fn repo(s: &str) -> Result<String> {
     let s = s
         .trim()
         .trim_start_matches("https://github.com/")
-        .trim_end_matches('/')
-        .trim_end_matches("/releases")
+        .trim_end_matches('/');
+    // "releases" can be the repository name itself.
+    let s = s
+        .strip_suffix("/releases")
+        .filter(|path| path.contains('/'))
+        .unwrap_or(s)
         .trim_end_matches(".git");
     ensure!(
         s.len() < 160
@@ -170,6 +174,16 @@ fn check_quota(now: u64, until: u64) -> Result<()> {
     ensure!(now >= until, ApiLimit(until));
     Ok(())
 }
+fn fixed_metadata_url(url: &str) -> bool {
+    matches!(url, "https://keepass.info/plugins.html" | FAVICON_FEED)
+}
+fn require_complete_response(status: reqwest::StatusCode) -> Result<()> {
+    ensure!(
+        status == reqwest::StatusCode::OK,
+        "Unexpected download status: {status}"
+    );
+    Ok(())
+}
 pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
     let u = Url::parse(s)?;
     ensure!(
@@ -188,7 +202,7 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
                 .redirect(redirect::Policy::custom(move |a| {
                     if a.previous()
                         .first()
-                        .is_some_and(|u| u.as_str() == FAVICON_FEED)
+                        .is_some_and(|u| fixed_metadata_url(u.as_str()))
                     {
                         return a.stop();
                     }
@@ -205,7 +219,6 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
         })
         .as_ref()
         .map_err(|e| anyhow::anyhow!("Cannot initialise HTTPS: {e}"))?;
-    let official = s == "https://keepass.info/plugins.html" || s == FAVICON_FEED;
     let api = github && u.host_str() == Some("api.github.com");
     if api {
         check_quota(now_seconds(), API_RETRY.load(Ordering::Relaxed))?;
@@ -221,10 +234,7 @@ pub(crate) fn fetch(s: &str, github: bool, max: usize) -> Result<Vec<u8>> {
         }
     }
     let r = r.error_for_status().map_err(|e| e.without_url())?;
-    ensure!(
-        !official || r.url().as_str() == s,
-        "Unexpected metadata redirect"
-    );
+    require_complete_response(r.status())?;
     ensure!(
         r.content_length().unwrap_or(0) <= max as u64,
         "Download too large"
@@ -480,9 +490,34 @@ pub fn payload(data: &[u8], target: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod quota_tests {
+mod source_tests {
     use super::*;
     use reqwest::header::HeaderMap;
+
+    #[test]
+    fn releases_suffix_requires_a_repository_path() {
+        assert_eq!(repo("owner/releases").unwrap(), "owner/releases");
+        assert_eq!(
+            repo("https://github.com/owner/releases/releases/").unwrap(),
+            "owner/releases"
+        );
+        assert_eq!(repo("owner/plugin/releases").unwrap(), "owner/plugin");
+        assert!(repo("owner/plugin/releases/releases").is_err());
+    }
+
+    #[test]
+    fn only_complete_downloads_are_accepted() {
+        use reqwest::StatusCode;
+        assert!(require_complete_response(StatusCode::OK).is_ok());
+        for status in [
+            StatusCode::FOUND,
+            StatusCode::NOT_MODIFIED,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::NO_CONTENT,
+        ] {
+            assert!(require_complete_response(status).is_err());
+        }
+    }
 
     #[test]
     fn quota_is_not_a_permission_error() {

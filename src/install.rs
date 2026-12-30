@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
+    collections::HashSet,
     fs,
     io::{Cursor, Write},
     path::{Path, PathBuf},
@@ -114,8 +115,36 @@ fn unpack(asset: &str, raw: Vec<u8>) -> Result<(String, Vec<u8>)> {
     let data = extract(&raw, &file)?;
     Ok((file, data))
 }
-fn conflict(a: &str, b: &str) -> bool {
-    filename(a) && key(unversioned(a)) == key(unversioned(b))
+fn plugin_key(file: &str) -> String {
+    key(unversioned(file))
+}
+
+// KeePass can load a plugin from a subfolder or a versioned package.
+pub(crate) struct InstalledPlugins(HashSet<String>);
+
+impl InstalledPlugins {
+    pub(crate) fn scan(root: &Path) -> Result<Self> {
+        let mut keys = HashSet::new();
+        let mut folders = vec![root.join("Plugins")];
+        while let Some(dir) = folders.pop() {
+            for item in fs::read_dir(dir)? {
+                let item = item?;
+                let kind = item.file_type()?;
+                if kind.is_file() {
+                    if let Some(name) = item.file_name().to_str().filter(|s| filename(s)) {
+                        keys.insert(plugin_key(name));
+                    }
+                } else if kind.is_dir() && plain(&item.path())?.is_dir() {
+                    folders.push(item.path())
+                }
+            }
+        }
+        Ok(Self(keys))
+    }
+
+    pub(crate) fn contains(&self, file: &str) -> bool {
+        self.0.contains(&plugin_key(file))
+    }
 }
 fn preflight(state: &State, rule: &Rule) -> Result<()> {
     check_root(&state.root)?;
@@ -135,28 +164,19 @@ fn preflight(state: &State, rule: &Rule) -> Result<()> {
             "Fluent Theme requires KeePass 2.62 or newer."
         );
     }
+    let requested = plugin_key(&rule.file);
     ensure!(
         !state
             .rules
             .iter()
-            .any(|r| conflict(&r.file, &rule.file)
+            .any(|r| (filename(&r.file) && plugin_key(&r.file) == requested)
                 || r.feed.repo.eq_ignore_ascii_case(&rule.feed.repo)),
         "This plugin is already tracked. Use Plugins to manage it."
     );
-    let mut folders = vec![state.root.join("Plugins")];
-    while let Some(dir) = folders.pop() {
-        for item in fs::read_dir(dir)? {
-            let item = item?;
-            let name = item.file_name();
-            ensure!(
-                !conflict(&name.to_string_lossy(), &rule.file),
-                "This plugin is already installed. Use Plugins to manage it."
-            );
-            if item.file_type()?.is_dir() && plain(&item.path())?.is_dir() {
-                folders.push(item.path())
-            }
-        }
-    }
+    ensure!(
+        !InstalledPlugins::scan(&state.root)?.contains(&rule.file),
+        "This plugin is already installed. Use Plugins to manage it."
+    );
     Ok(())
 }
 fn make_plan(
@@ -370,6 +390,28 @@ mod tests {
         ] {
             assert!(unpack("x.zip", package(bad)?).is_err());
         }
+        Ok(())
+    }
+    #[test]
+    fn recovery_rechecks_nested_plugins_after_preview() -> Result<()> {
+        let (dir, state) = fixture()?;
+        fs::create_dir_all(dir.path().join("Plugins/Old/Example.dll"))?;
+        assert!(!InstalledPlugins::scan(&state.root)?.contains("Example.plgx"));
+        let removed = recovery_folder(dir.path());
+        fs::create_dir(&removed)?;
+        fs::write(removed.join("Example.plgx.123.disabled"), plgx())?;
+        let mut q = json!({"root":state.root,"file":"Example.plgx","stamp":123,"download":false});
+        let preview = state.recover(&q, false)?;
+        q["review"] = preview["review"].clone();
+        q["confirmed"] = json!(true);
+
+        let sub = dir.path().join("Plugins/Example");
+        fs::create_dir(&sub)?;
+        fs::write(sub.join("EXAMPLE-1.1.dll"), b"new installation")?;
+        assert!(state.recovery_list()?.is_empty());
+        let err = state.recover(&q, true).unwrap_err();
+        assert!(err.to_string().contains("already installed"));
+        assert!(!dir.path().join("Plugins/Example.plgx").exists());
         Ok(())
     }
     #[test]

@@ -20,6 +20,23 @@ pub fn status(hours: u32) -> &'static str {
 fn interval_matches(s: &str, hours: u32) -> bool {
     s == format!("PT{hours}H") || s == format!("PT{}M", hours * 60) || (hours == 24 && s == "P1D")
 }
+fn daily_coverage(duration: &str, hours: u32) -> bool {
+    // Windows includes a repetition exactly at the end of the duration.
+    // An omitted duration repeats indefinitely. Leave unfamiliar forms to Windows.
+    let Some(time) = duration.strip_prefix("PT") else {
+        return true;
+    };
+    let (h, rest) = time.split_once('H').unwrap_or(("0", time));
+    let (m, rest) = rest.split_once('M').unwrap_or(("0", rest));
+    let s = rest.strip_suffix('S').unwrap_or("0");
+    match (h.parse::<u32>(), m.parse::<u32>(), s.parse::<u32>()) {
+        (Ok(h), Ok(m), Ok(s)) => {
+            u64::from(h) * 3600 + u64::from(m) * 60 + u64::from(s)
+                >= u64::from(24u32.saturating_sub(hours)) * 3600
+        }
+        _ => true,
+    }
+}
 fn matches_action(path: &str, args: &str, expected: &str) -> bool {
     let clean = path
         .strip_prefix('"')
@@ -96,12 +113,20 @@ fn inspect(name: &str, exe: &str, hours: u32) -> Result<&'static str> {
             return Ok("mismatch");
         }
         let mut interval = BSTR::new();
-        trigger.Repetition()?.Interval(&mut interval)?;
+        let repetition = trigger.Repetition()?;
+        repetition.Interval(&mut interval)?;
         let daily = if kind == TASK_TRIGGER_DAILY {
             let mut days = 0;
             trigger.cast::<IDailyTrigger>()?.DaysInterval(&mut days)?;
             if days != 1 {
                 return Ok("mismatch");
+            }
+            if !interval.is_empty() {
+                let mut duration = BSTR::new();
+                repetition.Duration(&mut duration)?;
+                if !daily_coverage(&duration.to_string(), hours) {
+                    return Ok("mismatch");
+                }
             }
             true
         } else {
@@ -121,6 +146,18 @@ fn inspect(name: &str, exe: &str, hours: u32) -> Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn daily_repetition_covers_the_last_check_before_tomorrow() {
+        assert!(daily_coverage("", 1));
+        assert!(daily_coverage("P1D", 1));
+        assert!(daily_coverage("PT1440M", 1));
+        assert!(daily_coverage("PT86400S", 1));
+        assert!(daily_coverage("PT23H", 1));
+        assert!(!daily_coverage("PT22H59M", 1));
+        assert!(!daily_coverage("PT2H", 1));
+        assert!(daily_coverage("PT18H", 6));
+        assert!(!daily_coverage("PT12H", 6));
+    }
     #[test]
     fn old_or_changed_job_cannot_be_reported_as_current() {
         let exe = r"C:\Program Files\KPAU\KPAU.exe";

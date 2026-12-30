@@ -14,7 +14,16 @@ mod tray_menu;
 mod windows;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{env, sync::mpsc, thread};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -27,9 +36,72 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindow
 fn html() -> String {
     include_str!("../ui/app.html")
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
-        .replace("/*SCRIPT*/", include_str!("../ui/app.js"))
+        .replace(
+            "/*SCRIPT*/",
+            include_str!(concat!(env!("OUT_DIR"), "/app.js")),
+        )
         .replace("<!--LOGO-->", include_str!("../ui/logo.svg"))
 }
+fn desktop_request(dir: &Path, body: &str, draft: &AtomicBool) -> Result<DesktopEvent> {
+    let request: Value = serde_json::from_str(body)?;
+    let op = request["op"].as_str();
+    ensure!(
+        !matches!(op, Some("scheduled" | "approve")),
+        "Unavailable command"
+    );
+    let installing = op == Some("appInstall");
+    ensure!(
+        !installing || !draft.load(Ordering::Acquire),
+        "Save or discard your settings before updating KPAU."
+    );
+    let result = manager::dispatch(dir, &request)?;
+    if installing && let Some(digest) = result["restart"].as_str() {
+        return Ok(DesktopEvent::Restart(digest.to_owned()));
+    }
+    let ready = result["state"]["items"].as_array().map(|items| {
+        items
+            .iter()
+            .filter(|x| x["pending"] == true || x["newer"] == true)
+            .count()
+    });
+    let theme = ["state", "preferences", "saved"]
+        .into_iter()
+        .find_map(|key| result[key]["theme"].as_str())
+        .map(windows::dialogs::mode);
+    Ok(DesktopEvent::Response(result.to_string(), ready, theme))
+}
+
+fn start_worker(
+    dir: PathBuf,
+    worker_draft: Arc<AtomicBool>,
+    proxy: tao::event_loop::EventLoopProxy<DesktopEvent>,
+) -> Result<mpsc::SyncSender<String>> {
+    let (tx, rx) = mpsc::sync_channel::<String>(2);
+    let _worker = thread::Builder::new()
+        .name("KPAU worker".into())
+        .spawn(move || {
+            for body in rx {
+                if body == "discard:install" {
+                    install::discard();
+                    bundle::discard();
+                    continue;
+                }
+                let event = desktop_request(&dir, &body, &worker_draft).unwrap_or_else(|e| {
+                    DesktopEvent::Response(
+                        json!({"error":format!("{e:#}")}).to_string(),
+                        None,
+                        None,
+                    )
+                });
+                let restarting = matches!(event, DesktopEvent::Restart(_));
+                if proxy.send_event(event).is_err() || restarting {
+                    break;
+                }
+            }
+        })?;
+    Ok(tx)
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().collect();
     let theme = args.get(3).map_or("system", String::as_str);
@@ -63,59 +135,12 @@ fn run() -> Result<()> {
         .with_window_icon(Some(icon))
         .build(&events)?;
     let mut ctx = WebContext::new(Some(dir.join("WebView")));
-    let inflight = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let inflight = Arc::new(AtomicBool::new(false));
     let busy = inflight.clone();
-    let has_draft = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let has_draft = Arc::new(AtomicBool::new(false));
     let draft = has_draft.clone();
     let window_proxy = events.create_proxy();
-    let worker_draft = has_draft.clone();
-    let (tx, rx) = mpsc::sync_channel::<String>(2);
-    let _worker = thread::Builder::new()
-        .name("KPAU worker".into())
-        .spawn(move || {
-            for body in rx {
-                if body == "discard:install" {
-                    install::discard();
-                    bundle::discard();
-                    continue;
-                }
-                let mut installing = false;
-                let result = (|| -> Result<Value> {
-                    let q: Value = serde_json::from_str(&body)?;
-                    ensure!(
-                        !matches!(q["op"].as_str(), Some("scheduled" | "approve")),
-                        "Unavailable command"
-                    );
-                    installing = q["op"] == "appInstall";
-                    ensure!(
-                        !installing || !worker_draft.load(std::sync::atomic::Ordering::Acquire),
-                        "Save or discard your settings before updating KPAU."
-                    );
-                    manager::dispatch(&dir, &q)
-                })()
-                .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
-                if installing && let Some(digest) = result["restart"].as_str() {
-                    let _ = proxy.send_event(DesktopEvent::Restart(digest.to_owned()));
-                    break;
-                }
-                let ready = result["state"]["items"].as_array().map(|items| {
-                    items
-                        .iter()
-                        .filter(|x| x["pending"] == true || x["newer"] == true)
-                        .count()
-                });
-                let theme = ["state", "preferences", "saved"]
-                    .into_iter()
-                    .find_map(|key| result[key]["theme"].as_str())
-                    .map(windows::dialogs::mode);
-                if proxy
-                    .send_event(DesktopEvent::Response(result.to_string(), ready, theme))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })?;
+    let tx = start_worker(dir, has_draft.clone(), proxy)?;
     let web = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_custom_protocol("kpau".into(), |_, request| {
             if request.uri().path() != "/" {
@@ -143,7 +168,7 @@ fn run() -> Result<()> {
             }
             match q.body().as_str() {
                 "draft:on" | "draft:off" => {
-                    draft.store(q.body() == "draft:on", std::sync::atomic::Ordering::Release);
+                    draft.store(q.body() == "draft:on", Ordering::Release);
                     return;
                 }
                 "discard:install" => {
@@ -161,7 +186,7 @@ fn run() -> Result<()> {
                 _ => {}
             }
             if q.body().len() < 60000 && tx.try_send(q.into_body()).is_ok() {
-                busy.store(true, std::sync::atomic::Ordering::Release);
+                busy.store(true, Ordering::Release);
             }
         })
         .build(&window)?;
@@ -174,7 +199,7 @@ fn run() -> Result<()> {
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(DesktopEvent::Discard) => {
-                if !inflight.load(std::sync::atomic::Ordering::Acquire) {
+                if !inflight.load(Ordering::Acquire) {
                     *flow = ControlFlow::Exit
                 }
             }
@@ -187,7 +212,7 @@ fn run() -> Result<()> {
                 if let Some(tray) = &mut tray_icon {
                     tray.update(ready, theme);
                 }
-                inflight.store(false, std::sync::atomic::Ordering::Release);
+                inflight.store(false, Ordering::Release);
                 let _ = web.evaluate_script(&format!("window.receive({s})"));
             }
             Event::UserEvent(DesktopEvent::Open) => tray::show(&window),
@@ -223,13 +248,11 @@ fn run() -> Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if inflight.load(std::sync::atomic::Ordering::Acquire)
-                    || has_draft.load(std::sync::atomic::Ordering::Acquire)
-                {
+                if inflight.load(Ordering::Acquire) || has_draft.load(Ordering::Acquire) {
                     tray::show(&window);
                 }
-                if !inflight.load(std::sync::atomic::Ordering::Acquire) {
-                    if has_draft.load(std::sync::atomic::Ordering::Acquire) {
+                if !inflight.load(Ordering::Acquire) {
+                    if has_draft.load(Ordering::Acquire) {
                         let _ = web.evaluate_script("window.confirmClose()");
                     } else {
                         *flow = ControlFlow::Exit

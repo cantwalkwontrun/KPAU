@@ -1,5 +1,6 @@
 //! Recovery records stay separate from active update rules.
 use crate::{
+    install::InstalledPlugins,
     manager::{Rule, State, suggestion},
     source::*,
     windows::*,
@@ -142,14 +143,10 @@ impl State {
                 }
             }
         }
-        entries.retain(|x| {
-            !self
-                .root
-                .join("Plugins")
-                .join(&x.file)
-                .try_exists()
-                .unwrap_or(true)
-        });
+        if !entries.is_empty() {
+            let installed = InstalledPlugins::scan(&self.root)?;
+            entries.retain(|x| !installed.contains(&x.file));
+        }
         entries.sort_by_key(|x| std::cmp::Reverse(x.stamp));
         Ok(entries)
     }

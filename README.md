@@ -151,7 +151,9 @@ Use **Settings → Plugin sources → Export** before changing KeePass folders. 
 
 ## Build and contribute
 
-Use 64-bit Windows with a stable Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. The Rust build embeds the interface. No npm build is required.
+Use 64-bit Windows with a stable Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. The Rust build embeds the interface. No npm build is required. The desktop build and the headless Edge tests both load the files in `ui/scripts.txt` in order. They share a single classic script scope. Keep `events.js` last so the initial request runs after all handlers and state are ready.
+
+The Rust manager owns persisted state and command dispatch. Its submodules handle settings, tracking, plugin actions and application updates. In the interface, `bridge.js` owns requests and scheduling, `app.js` renders the page shell and the feature files render their own views.
 
 ```powershell
 git clone https://github.com/cantwalkwontrun/KPAU.git
